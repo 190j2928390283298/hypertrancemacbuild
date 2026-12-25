@@ -17,9 +17,9 @@ workflows:
           done
           command -v cmake > /dev/null || brew install cmake
           cmake --version
-          cmake -S "$src" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DHT_BUILD_TESTS=OFF
+          cmake -S "$src" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13 -DHT_BUILD_TESTS=OFF
           cmake --build build --config Release --parallel "$(sysctl -n hw.ncpu)"
-      - name: Pack
+      - name: Put the plugins together
         script: |
           set -e
           out="Hypertrance Synth for Mac"
@@ -37,8 +37,34 @@ workflows:
              open Terminal, paste both lines and press Return:
                xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Hypertrance Synth.vst3"
                xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Hypertrance Synth.component"
-          3. Restart the DAW and scan for plugins.
+          3. Restart the DAW and scan for plugins. If Logic says the plugin failed before, open
+             Logic Pro > Settings > Plug-in Manager, select Hypertrance Synth and choose Reset & Rescan Selection.
           TEXT
-          ditto -c -k --sequesterRsrc --keepParent "$out" Hypertrance-Synth-Mac.zip
+      - name: Check that older Macs can load it
+        script: |
+          set -e
+          for file in "Hypertrance Synth for Mac"/*/Contents/MacOS/*; do
+            for arch in x86_64 arm64; do
+              oldest=$(otool -arch $arch -l "$file" | awk '/LC_VERSION_MIN_MACOSX/{k="version"} /LC_BUILD_VERSION/{k="minos"} k!="" && $1==k {print $2; exit}')
+              echo "$file, $arch: macOS $oldest or later"
+              case "$oldest" in 10.*|11|11.*) ;; *) echo "This build would not load on older Macs."; exit 1;; esac
+            done
+          done
+      - name: Apple Audio Unit check (the one Logic uses)
+        script: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "Hypertrance Synth for Mac"/*.component ~/Library/Audio/Plug-Ins/Components/
+          for try in 1 2 3 4 5; do
+            killall -9 AudioComponentRegistrar > /dev/null 2>&1 || true
+            sleep 3
+            auval -v aumu Ht99 Hypr > auval.txt 2>&1 || true
+            grep -q "find the component" auval.txt || break
+          done
+          cat auval.txt
+          grep -q "AU VALIDATION SUCCEEDED" auval.txt
+      - name: Zip
+        script: |
+          ditto -c -k --sequesterRsrc --keepParent "Hypertrance Synth for Mac" Hypertrance-Synth-Mac.zip
     artifacts:
+      - auval.txt
       - Hypertrance-Synth-Mac.zip
