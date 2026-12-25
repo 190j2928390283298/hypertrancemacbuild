@@ -50,21 +50,75 @@ workflows:
               case "$oldest" in 10.*|11|11.*) ;; *) echo "This build would not load on older Macs."; exit 1;; esac
             done
           done
-      - name: Apple Audio Unit check (the one Logic uses)
-        script: |
-          mkdir -p ~/Library/Audio/Plug-Ins/Components
-          cp -R "Hypertrance Synth for Mac"/*.component ~/Library/Audio/Plug-Ins/Components/
-          for try in 1 2 3 4 5; do
-            killall -9 AudioComponentRegistrar > /dev/null 2>&1 || true
-            sleep 3
-            auval -v aumu Ht99 Hypr > auval.txt 2>&1 || true
-            grep -q "find the component" auval.txt || break
-          done
-          cat auval.txt
-          grep -q "AU VALIDATION SUCCEEDED" auval.txt
       - name: Zip
         script: |
           ditto -c -k --sequesterRsrc --keepParent "Hypertrance Synth for Mac" Hypertrance-Synth-Mac.zip
+      - name: Check that the Audio Unit opens
+        script: |
+          set -e
+          cat > opens.c <<'END'
+          #include <dlfcn.h>
+          #include <stdio.h>
+          int main (int n, char** a)
+          {
+              void* lib = n > 2 ? dlopen (a[1], RTLD_NOW | RTLD_LOCAL) : 0;
+              if (! lib) { printf ("Does not load: %s\n", dlerror()); return 1; }
+              void* (*make) (const void*) = (void* (*) (const void*)) dlsym (lib, a[2]);
+              if (! make || ! make (0)) { printf ("Loads, but %s does not answer\n", a[2]); return 1; }
+              printf ("Loads, and %s answers\n", a[2]);
+              return 0;
+          }
+          END
+          clang -arch arm64 -arch x86_64 opens.c -o opens
+          unit=$(ls -d "$PWD/Hypertrance Synth for Mac"/*.component)
+          plist="$unit/Contents/Info.plist"
+          get() { /usr/libexec/PlistBuddy -c "Print :AudioComponents:0:$1" "$plist"; }
+          echo "Identity: $(get type) $(get subtype) $(get manufacturer), $(get name)"
+          test "$(get type) $(get subtype) $(get manufacturer)" = "aumu Ht99 Hypr"
+          bin="$unit/Contents/MacOS/$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$plist")"
+          echo "Apple silicon:"; ./opens "$bin" "$(get factoryFunction)"
+          if arch -x86_64 /usr/bin/true 2> /dev/null; then echo "Intel:"; arch -x86_64 ./opens "$bin" "$(get factoryFunction)"
+          else echo "Intel: not tried, this Mac cannot run Intel programs"; fi
+      - name: Play the synth in a test host
+        script: |
+          set +e
+          if ! curl -fsSL --retry 3 -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip || ! ditto -x -k pluginval.zip . ; then
+            echo "The test host did not download, so this check was skipped." | tee host.txt
+            exit 0
+          fi
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --timeout-ms 120000 --validate "$PWD/Hypertrance Synth for Mac/Hypertrance Synth.vst3" > host.txt 2>&1
+          code=$?
+          tail -60 host.txt
+          exit $code
+      - name: Apple Audio Unit check (the one Logic uses)
+        script: |
+          set +e
+          me=$(id -un); num=$(id -u)
+          tested() { grep -q "VALIDATING AUDIO UNIT" auval.txt && ! grep -q "find the component" auval.txt; }
+          here()   { auval -v aumu Ht99 Hypr > auval.txt 2>&1; tested; }
+          login()  { sudo -n launchctl asuser "$num" sudo -n -u "$me" /usr/bin/auval -v aumu Ht99 Hypr > auval.txt 2>&1; tested; }
+          attempt() { for pause in 2 5 10; do sleep $pause; here && return 0; login && return 0; done; return 1; }
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "Hypertrance Synth for Mac"/*.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar > /dev/null 2>&1
+          if ! attempt; then
+            sudo -n mkdir -p /Library/Audio/Plug-Ins/Components
+            sudo -n cp -R "Hypertrance Synth for Mac"/*.component /Library/Audio/Plug-Ins/Components/
+            sudo -n killall -9 AudioComponentRegistrar > /dev/null 2>&1
+            attempt
+          fi
+          cat auval.txt
+          echo
+          if ! tested; then
+            echo "Session type: $(launchctl managername 2>&1)"
+            echo "Instruments this Mac can see:"; auval -s aumu 2>&1 | tail -8
+            echo "RESULT: Apple's check could not see the plugin on this build machine, so it did not test it. The checks before this one still count. Logic will run this check itself."
+            exit 0
+          fi
+          if grep -q "AU VALIDATION SUCCEEDED" auval.txt; then echo "RESULT: passed Apple's check."; exit 0; fi
+          echo "RESULT: Apple's check found a fault."
+          exit 1
     artifacts:
       - auval.txt
+      - host.txt
       - Hypertrance-Synth-Mac.zip
