@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<JUCERPROJECT id="Ht99Sy" name="Hypertrance Synth" projectType="audioplug" version="1.0.0"
+              companyName="HypertranceSynth" bundleIdentifier="com.hypertrancesynth.synth"
+              pluginFormats="buildAU,buildStandalone,buildVST3" pluginCharacteristicsValue="pluginIsSynth,pluginWantsMidiIn"
+              pluginName="Hypertrance Synth" pluginDesc="Wavetable synthesiser" pluginManufacturer="HypertranceSynth"
+              pluginManufacturerCode="Hypr" pluginCode="Ht99" pluginAUMainType="'aumu'" pluginVST3Category="Instrument,Synth"
+              cppLanguageStandard="20" displaySplashScreen="0" jucerFormatVersion="1"
+              useAppConfig="0" addUsingNamespaceToJuceHeader="0" defines="JUCE_VST3_CAN_REPLACE_VST2=0&#10;JUCE_USE_CURL=0">
+<MAINGROUP id="Ht99Mg" name="Hypertrance Synth">
+<GROUP id="{F31BBDD1-0000-4000-8000-F31BBDD1B3E8}" name="Source">
+<FILE id="clcfmc" name="FactoryPresets.h" compile="0" resource="0" file="Source/FactoryPresets.h"/>
+<FILE id="dijjfn" name="IntroSound.cpp" compile="1" resource="0" file="Source/IntroSound.cpp"/>
+<FILE id="cciaja" name="IntroSound.h" compile="0" resource="0" file="Source/IntroSound.h"/>
+<FILE id="pkkejm" name="Params.h" compile="0" resource="0" file="Source/Params.h"/>
+<FILE id="bofgjp" name="PluginProcessor.cpp" compile="1" resource="0" file="Source/PluginProcessor.cpp"/>
+<FILE id="cbjamm" name="PluginProcessor.h" compile="0" resource="0" file="Source/PluginProcessor.h"/>
+<FILE id="emoeme" name="Presets.cpp" compile="1" resource="0" file="Source/Presets.cpp"/>
+<FILE id="djgoek" name="Presets.h" compile="0" resource="0" file="Source/Presets.h"/>
+<FILE id="agnomn" name="Routing.cpp" compile="1" resource="0" file="Source/Routing.cpp"/>
+<FILE id="klafep" name="Routing.h" compile="0" resource="0" file="Source/Routing.h"/>
+<GROUP id="{A9BFCBD7-0000-4000-8000-A9BFCBD77AED}" name="dsp">
+<FILE id="nfeehg" name="Effects.cpp" compile="1" resource="0" file="Source/dsp/Effects.cpp"/>
+<FILE id="olkdlj" name="Effects.h" compile="0" resource="0" file="Source/dsp/Effects.h"/>
+<FILE id="coepbi" name="Engine.cpp" compile="1" resource="0" file="Source/dsp/Engine.cpp"/>
+<FILE id="gppobp" name="Engine.h" compile="0" resource="0" file="Source/dsp/Engine.h"/>
+<FILE id="pliijp" name="Primitives.h" compile="0" resource="0" file="Source/dsp/Primitives.h"/>
+<FILE id="bflcoo" name="Sequencer.cpp" compile="1" resource="0" file="Source/dsp/Sequencer.cpp"/>
+<FILE id="ffpgog" name="Sequencer.h" compile="0" resource="0" file="Source/dsp/Sequencer.h"/>
+<FILE id="acoifg" name="Wavetable.h" compile="0" resource="0" file="Source/dsp/Wavetable.h"/>
+</GROUP>
+<GROUP id="{7D5C009E-0000-4000-8000-7D5C009E4EB8}" name="ui">
+<FILE id="jbjeof" name="FxPage.cpp" compile="1" resource="0" file="Source/ui/FxPage.cpp"/>
+<FILE id="pnmkca" name="FxPage.h" compile="0" resource="0" file="Source/ui/FxPage.h"/>
+<FILE id="dakmij" name="Help.h" compile="0" resource="0" file="Source/ui/Help.h"/>
+<FILE id="palkfh" name="Intro.cpp" compile="1" resource="0" file="Source/ui/Intro.cpp"/>
+<FILE id="mmeppd" name="Intro.h" compile="0" resource="0" file="Source/ui/Intro.h"/>
+<FILE id="opbfel" name="Light.h" compile="0" resource="0" file="Source/ui/Light.h"/>
+<FILE id="fbigkl" name="Motion.cpp" compile="1" resource="0" file="Source/ui/Motion.cpp"/>
+<FILE id="kkfied" name="Motion.h" compile="0" resource="0" file="Source/ui/Motion.h"/>
+<FILE id="pcfpko" name="ReducedMotion.cpp" compile="1" resource="0" file="Source/ui/ReducedMotion.cpp"/>
+<FILE id="ikficd" name="MatrixPage.cpp" compile="1" resource="0" file="Source/ui/MatrixPage.cpp"/>
+<FILE id="dncpfi" name="MatrixPage.h" compile="0" resource="0" file="Source/ui/MatrixPage.h"/>
+<FILE id="gljhgk" name="Rope.cpp" compile="1" resource="0" file="Source/ui/Rope.cpp"/>
+<FILE id="gkcneg" name="Rope.h" compile="0" resource="0" file="Source/ui/Rope.h"/>
+<FILE id="nlidka" name="OscPage.cpp" compile="1" resource="0" file="Source/ui/OscPage.cpp"/>
+<FILE id="dbdhhd" name="OscPage.h" compile="0" resource="0" file="Source/ui/OscPage.h"/>
+<FILE id="bpphio" name="Overlays.cpp" compile="1" resource="0" file="Source/ui/Overlays.cpp"/>
+<FILE id="kbbema" name="Overlays.h" compile="0" resource="0" file="Source/ui/Overlays.h"/>
+<FILE id="mbibak" name="PluginEditor.cpp" compile="1" resource="0" file="Source/ui/PluginEditor.cpp"/>
+<FILE id="gmklob" name="PluginEditor.h" compile="0" resource="0" file="Source/ui/PluginEditor.h"/>
+<FILE id="gpmilc" name="SeqPage.cpp" compile="1" resource="0" file="Source/ui/SeqPage.cpp"/>
+<FILE id="khomop" name="SeqPage.h" compile="0" resource="0" file="Source/ui/SeqPage.h"/>
+<FILE id="ehldlh" name="Skin.cpp" compile="1" resource="0" file="Source/ui/Skin.cpp"/>
+<FILE id="hgnpko" name="Skin.h" compile="0" resource="0" file="Source/ui/Skin.h"/>
+<FILE id="hgmhoj" name="Theme.cpp" compile="1" resource="0" file="Source/ui/Theme.cpp"/>
+<FILE id="mbimpb" name="Theme.h" compile="0" resource="0" file="Source/ui/Theme.h"/>
+<FILE id="lnohid" name="Widgets.cpp" compile="1" resource="0" file="Source/ui/Widgets.cpp"/>
+<FILE id="kbgpel" name="Widgets.h" compile="0" resource="0" file="Source/ui/Widgets.h"/>
+</GROUP>
+</GROUP>
+<GROUP id="{9AEDEAF1-0000-4000-8000-9AEDEAF1F77B}" name="Assets">
+<FILE id="iechgp" name="HyperPixel-Regular.ttf" compile="0" resource="1" file="Assets/HyperPixel-Regular.ttf"/>
+<FILE id="lngajc" name="HyperPixel-Bold.ttf" compile="0" resource="1" file="Assets/HyperPixel-Bold.ttf"/>
+<FILE id="imkcdm" name="Orbitron-Bold.ttf" compile="0" resource="1" file="Assets/Orbitron-Bold.ttf"/>
+<FILE id="ejhjml" name="hero.jpg" compile="0" resource="1" file="Assets/hero.jpg"/>
+<FILE id="cmfhfp" name="hub.jpg" compile="0" resource="1" file="Assets/hub.jpg"/>
+<FILE id="pcokni" name="logo.png" compile="0" resource="1" file="Assets/logo.png"/>
+<FILE id="mdelaf" name="knob.png" compile="0" resource="1" file="Assets/knob.png"/>
+<FILE id="opmjel" name="bigknob.png" compile="0" resource="1" file="Assets/bigknob.png"/>
+<FILE id="bjhbgk" name="blades.png" compile="0" resource="1" file="Assets/blades.png"/>
+<FILE id="nphjgf" name="jack.png" compile="0" resource="1" file="Assets/jack.png"/>
+</GROUP>
+</MAINGROUP>
+<EXPORTFORMATS>
+<VS2022 targetFolder="Builds/VisualStudio2022">
+<CONFIGURATIONS>
+<CONFIGURATION isDebug="1" name="Debug" targetName="Hypertrance Synth"/>
+<CONFIGURATION isDebug="0" name="Release" targetName="Hypertrance Synth"/>
+</CONFIGURATIONS>
+<MODULEPATHS>
+<MODULEPATH id="juce_audio_basics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_devices" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_formats" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_plugin_client" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_processors" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_processors_headless" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_utils" path="../JUCE/modules"/>
+<MODULEPATH id="juce_core" path="../JUCE/modules"/>
+<MODULEPATH id="juce_data_structures" path="../JUCE/modules"/>
+<MODULEPATH id="juce_dsp" path="../JUCE/modules"/>
+<MODULEPATH id="juce_events" path="../JUCE/modules"/>
+<MODULEPATH id="juce_graphics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_gui_basics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_gui_extra" path="../JUCE/modules"/>
+</MODULEPATHS>
+</VS2022>
+<VS2026 targetFolder="Builds/VisualStudio2026">
+<CONFIGURATIONS>
+<CONFIGURATION isDebug="1" name="Debug" targetName="Hypertrance Synth"/>
+<CONFIGURATION isDebug="0" name="Release" targetName="Hypertrance Synth"/>
+</CONFIGURATIONS>
+<MODULEPATHS>
+<MODULEPATH id="juce_audio_basics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_devices" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_formats" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_plugin_client" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_processors" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_processors_headless" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_utils" path="../JUCE/modules"/>
+<MODULEPATH id="juce_core" path="../JUCE/modules"/>
+<MODULEPATH id="juce_data_structures" path="../JUCE/modules"/>
+<MODULEPATH id="juce_dsp" path="../JUCE/modules"/>
+<MODULEPATH id="juce_events" path="../JUCE/modules"/>
+<MODULEPATH id="juce_graphics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_gui_basics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_gui_extra" path="../JUCE/modules"/>
+</MODULEPATHS>
+</VS2026>
+<XCODE_MAC targetFolder="Builds/MacOSX">
+<CONFIGURATIONS>
+<CONFIGURATION isDebug="1" name="Debug" targetName="Hypertrance Synth"/>
+<CONFIGURATION isDebug="0" name="Release" targetName="Hypertrance Synth"/>
+</CONFIGURATIONS>
+<MODULEPATHS>
+<MODULEPATH id="juce_audio_basics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_devices" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_formats" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_plugin_client" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_processors" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_processors_headless" path="../JUCE/modules"/>
+<MODULEPATH id="juce_audio_utils" path="../JUCE/modules"/>
+<MODULEPATH id="juce_core" path="../JUCE/modules"/>
+<MODULEPATH id="juce_data_structures" path="../JUCE/modules"/>
+<MODULEPATH id="juce_dsp" path="../JUCE/modules"/>
+<MODULEPATH id="juce_events" path="../JUCE/modules"/>
+<MODULEPATH id="juce_graphics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_gui_basics" path="../JUCE/modules"/>
+<MODULEPATH id="juce_gui_extra" path="../JUCE/modules"/>
+</MODULEPATHS>
+</XCODE_MAC>
+</EXPORTFORMATS>
+<MODULES>
+<MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_audio_plugin_client" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_dsp" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+<MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+</MODULES>
+<JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_WEB_BROWSER="0"/>
+</JUCERPROJECT>
