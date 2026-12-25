@@ -1,0 +1,55 @@
+name: Build for Mac
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the project
+        run: |
+          file=$(find . -name CMakeLists.txt -not -path "*/build/*" | head -1)
+          if [ -z "$file" ]; then echo "::error::CMakeLists.txt is not in this repository. Upload the project files first."; exit 1; fi
+          echo "SRC=$(dirname "$file")" >> "$GITHUB_ENV"
+          cd "$(dirname "$file")"
+          for need in Source/ui/Theme.cpp Source/dsp/Engine.cpp Assets/hero.jpg; do
+            if [ ! -f "$need" ]; then echo "::error::$need is missing. Some files did not upload."; exit 1; fi
+          done
+
+      - name: Build for Apple silicon and Intel
+        run: |
+          cmake -S "$SRC" -B build -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DHT_BUILD_TESTS=OFF
+          cmake --build build --config Release --parallel 3
+
+      - name: Pack
+        run: |
+          out="Hypertrance Synth for Mac"
+          mkdir "$out"
+          cp -R build/HypertranceSynth_artefacts/Release/VST3/*.vst3 build/HypertranceSynth_artefacts/Release/AU/*.component build/HypertranceSynth_artefacts/Release/Standalone/*.app "$out/"
+          for bundle in "$out"/*.vst3 "$out"/*.component "$out"/*.app; do
+            codesign --force --deep --sign - "$bundle"
+            codesign --verify --deep --strict "$bundle"
+          done
+          cat > "$out/How to install.txt" <<'TEXT'
+          1. In Finder choose Go > Go to Folder, paste a folder below, and copy the plugin into it:
+               VST3:        ~/Library/Audio/Plug-Ins/VST3
+               Audio Unit:  ~/Library/Audio/Plug-Ins/Components     (Logic and GarageBand need this one)
+          2. macOS blocks plugins that are not signed with a paid Apple account. To allow these,
+             open Terminal, paste both lines and press Return:
+               xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Hypertrance Synth.vst3"
+               xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Hypertrance Synth.component"
+          3. Restart the DAW and scan for plugins.
+          TEXT
+          ditto -c -k --sequesterRsrc --keepParent "$out" Hypertrance-Synth-Mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hypertrance-Synth-Mac
+          path: Hypertrance-Synth-Mac.zip
+          if-no-files-found: error
