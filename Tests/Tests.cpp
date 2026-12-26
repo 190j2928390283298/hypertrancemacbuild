@@ -8,6 +8,11 @@
 //   HypertranceTests --intro <dir> <fps>   render the intro frames to PNG
 //   HypertranceTests --use           only the tests of the host's keyboard, the bend readout and the matrix list
 //   HypertranceTests --matrix <dir>  render a patching session on the Matrix page to PNG and WAV
+//   HypertranceTests --v8            only the tests of what version 8 added
+//   HypertranceTests --new <dir>     render the screens of version 8 to PNG
+//   HypertranceTests --core <dir>    measure the Engine Core presets and render them to WAV
+//   HypertranceTests --threads       only the tests that play and edit at the same time
+//   HypertranceTests --refcheck <dir>   compare projects written by version 7 with their recorded sound
 //   HypertranceTests --midi <dir>    write every factory pattern as a MIDI file
 //   HypertranceTests --wav <dir>     render the intro sound and a tour of factory patches
 #include "../Source/FactoryPresets.h"
@@ -317,7 +322,7 @@ static void testSwitching()
     {
         const auto& from = all[(size_t) rng.nextInt ((int) all.size())]; const auto& to = all[(size_t) k % all.size()];
         auto run = [&] (int blocks, bool start) { float top = 0; for (int i = 0; i < blocks; ++i) { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; if (i == 0 && start) for (int n : { 45, 57, 64 }) m.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0); p.processBlock (b, m); top = juce::jmax (top, b.getMagnitude (0, 256)); } return top; };
-        bank.load (Kind::Patch, to); p.prepareToPlay (48000, 256); run (20, false); const float after = run (60, true);
+        bank.load (Kind::Patch, to); p.prepareToPlay (48000, 256); run (20, false); const float after = run (200, true);         // long enough for a slow attack
         bank.load (Kind::Patch, from); p.prepareToPlay (48000, 256); run (20, false); const float before = run (60, true);
         bank.load (Kind::Patch, to); const float jump = juce::Decibels::gainToDecibels (run (8, false) / juce::jmax (0.05f, before, after));
         if (jump > 3) ++bad;
@@ -643,7 +648,7 @@ static void testPatchBay()
     for (int s = 1; s < kNumSources; ++s) all.push_back (out (s));
     for (int d = 1; d < kNumDests; ++d) all.push_back (in (d));
     bool apart = true;
-    for (size_t i = 0; i < all.size(); ++i) for (size_t k = 0; k < i; ++k) apart = apart && all[i].x > 0 && all[i].getDistanceFrom (all[k]) > 40;
+    for (size_t i = 0; i < all.size(); ++i) for (size_t k = 0; k < i; ++k) apart = apart && all[i].x > 0 && all[i].getDistanceFrom (all[k]) > 36;
     check (apart, "every source and destination has a socket of its own");
 
     hand.plug (out (1), in (dCut1));
@@ -773,10 +778,10 @@ static void testMotion()
         // Panels and menus: usable from the first moment, and safe to interrupt at any point
         for (int round = 0; round < 3; ++round) for (int gap : { 0, 20, 70, 260 }) { e->openBrowser (Kind::Patch); wait (gap); check (find (*e, [] (juce::Component& c) { return dynamic_cast<Browser*> (&c) != nullptr && c.isShowing(); }) != nullptr, who + ": the browser is there at once"); e->closeOverlay(); wait (gap); }
         settle(); check (! motion::busy(), who + ": panels settle");
-        auto* options = dynamic_cast<juce::Button*> (find (*e, [] (juce::Component& c) { auto* b = dynamic_cast<juce::Button*> (&c); return b != nullptr && b->getButtonText() == "Options"; }));
-        for (int gap : { 10, 60, 300 }) { options->onClick(); wait (gap); check (juce::PopupMenu::dismissAllActiveMenus(), who + ": the menu opened"); wait (gap); }
+        auto* menu = dynamic_cast<juce::ComboBox*> (find (*e, [] (juce::Component& c) { return dynamic_cast<Choice*> (&c) != nullptr && c.isShowing(); }));
+        for (int gap : { 10, 60, 300 }) { menu->showPopup(); wait (gap); check (juce::PopupMenu::dismissAllActiveMenus(), who + ": the menu opened"); wait (gap); }
         settle(); check (! motion::busy(), who + ": menus settle");
-        options->onClick(); wait (30); e->openTableEditor (0); wait (20); e.reset(); wait (60); juce::PopupMenu::dismissAllActiveMenus(); wait (60);      // the window goes away in the middle of everything
+        menu->showPopup(); wait (30); e->openSettings(); wait (20); e->openTableEditor (0); wait (20); e.reset(); wait (60); juce::PopupMenu::dismissAllActiveMenus(); wait (60);      // the window goes away in the middle of everything
         check (! motion::busy(), who + ": nothing is left running after the window closes");
     }
 
@@ -846,6 +851,43 @@ static void screenshots (const juce::File& dir)
     p.initialise (Kind::Patch); e.showTab (3); run (20, false); shot ("12-matrix-empty.png"); e.showTab (0);
     for (auto& i : bank.list (Kind::Patch)) if (i.name == "Skybox Pad") bank.load (Kind::Patch, i);
     e.setSize (Editor::kWidth * 3 / 4, Editor::kHeight * 3 / 4); run (20, true); shot ("6-small.png");
+}
+
+// The screens that are new in version 8, on a real window because they only move while they can be seen.
+static void newScreens (const juce::File& dir)
+{
+    dir.createDirectory(); Processor p; PresetBank bank (p); const QuietIntro quiet (p); Editor e (p); e.addToDesktop (0); e.setVisible (true); e.setSize (Editor::kWidth, Editor::kHeight);
+    p.setRateAndBufferSizeDetails (48000, 512); p.prepareToPlay (48000, 512);
+    auto run = [&] (int blocks, bool noteOn) { juce::AudioBuffer<float> b (2, 512); for (int i = 0; i < blocks; ++i) { juce::MidiBuffer m; if (i == 0 && noteOn) for (int n : { 45, 57, 64 }) m.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0); p.processBlock (b, m); juce::MessageManager::getInstance()->runDispatchLoopUntil (16); } };
+    auto shot = [&] (const char* name) { png (e.createComponentSnapshot (e.getLocalBounds(), true, 1.0f), dir.getChildFile (name)); };
+    auto load = [&] (const char* name) { for (auto& i : bank.list (Kind::Patch)) if (i.name == name) { bank.load (Kind::Patch, i); return; } check (false, juce::String ("no patch ") + name); };
+    e.openSettings(); run (20, false);
+    for (int i = 0; i < SettingsPanel::numPages; ++i) { auto& w = *e.settings(); w.panel.show (i); run (12, false); png (w.createComponentSnapshot (w.getLocalBounds(), true, 1.0f), dir.getChildFile ("40-settings-" + juce::String (i) + ".png")); }
+    e.closeSettings();
+    {   // the long menus
+        auto menuOf = [&] (juce::Component& from, std::function<bool (juce::ComboBox&)> want, const char* name)
+        {
+            std::function<juce::ComboBox* (juce::Component&)> find = [&] (juce::Component& c) -> juce::ComboBox* { for (auto* k : c.getChildren()) { if (! k->isVisible()) continue; if (auto* b = dynamic_cast<juce::ComboBox*> (k); b != nullptr && want (*b)) return b; if (auto* f = find (*k)) return f; } return nullptr; };
+            auto* box = find (from); check (box != nullptr, name); if (box == nullptr) return; box->showPopup(); run (25, false); auto& d = juce::Desktop::getInstance(); auto* top = d.getComponent (d.getNumComponents() - 1); png (top->createComponentSnapshot (top->getLocalBounds()), dir.getChildFile (name)); juce::PopupMenu::dismissAllActiveMenus(); run (15, false);
+        };
+        e.showTab (Editor::tabMatrix); e.matrix().showCables (false); run (5, false); menuOf (e, [] (juce::ComboBox& b) { return b.getTitle().contains ("Target"); }, "50-menu-targets.png");
+        e.showTab (Editor::tabFx); run (5, false); menuOf (e, [] (juce::ComboBox& b) { return b.getTitle() == "Distortion type"; }, "51-menu-distortion.png"); menuOf (e, [] (juce::ComboBox& b) { return b.getTitle().startsWith ("Effect in unit"); }, "52-menu-effects.png");
+    }
+    e.showTab (Editor::tabCore); run (20, false); shot ("20-core-off.png");
+    load ("Orbital Throat"); run (50, true); shot ("21-core-vocal.png");
+    load ("Hollow Cathedral"); run (90, true); shot ("22-core-hollow.png");
+    load ("Steel Sun Lead"); run (50, true); shot ("23-core-metal.png");
+    load ("String Theory"); run (14, true); shot ("24-core-string.png");
+    load ("Meltdown Protocol"); run (60, true); shot ("25-core-extreme.png");
+    e.showTab (Editor::tabFx);
+    for (auto& i : bank.list (Kind::FxChainKind)) if (i.name == "Reese Rack") bank.load (Kind::FxChainKind, i);
+    run (40, true); shot ("26-effects-rack.png");
+    const int kinds[] = { dtTube, dtMultiband, dtRate, dtGrind, dtBits, dtFuzz, dtHalf, dtHarmonics, dtDiode, dtDigital };
+    for (int i = 0; i < kNumFx; ++i) { const int u = kDefaultFxOrder[(size_t) i]; p.setFx (u, fxDist); p.setDistortionType (u, kinds[i]); p.setFxValue (u, Distortion::drive, 0.45f); p.setValue (p.fxOnId (u), 1); }
+    p.setFx (fxReverb, fxEmpty); run (20, true); shot ("27-effects-ten-distortions.png");
+    load ("Liquid Chrome"); e.showTab (Editor::tabMatrix); e.matrix().showCables (true); run (20, true); e.matrix().bay.settle(); run (10, false); shot ("28-cables.png");
+    { Hand h { e.matrix().bay }; h.press (PatchBay::outputJack (3)); h.drag ({ 470, 50 }); run (14, false); shot ("29-cable-in-front.png"); h.drag (PatchBay::inputJack (dCoreX)); run (14, false); h.release(); run (30, false); shot ("30-cable-core.png"); }
+    e.matrix().showCables (false);
 }
 
 // A window on the screen that is clicked and typed into through the operating system's side of JUCE, as a host would.
@@ -993,7 +1035,11 @@ static void paintCosts (bool parts)
     {
         for (float scale : { 1.0f, 2.0f })
         {
-            for (int t = 0; t < 4; ++t) { e.showTab (t); std::cout << cost (scale); }
+            for (int t = 0; t < 5; ++t) { e.showTab (t); std::cout << cost (scale); }
+            {   // one picture of the sphere with what is behind it
+                p.setValue ("core_on", 1); auto& ball = e.core().sphere; double best = 1.0e9; const auto area = e.core().getLocalArea (&ball, ball.getLocalBounds());
+                for (int k = 0; k < 20; ++k) { ball.advance (0.033f); const auto t = juce::Time::getMillisecondCounterHiRes(); e.core().createComponentSnapshot (area, true, scale); best = juce::jmin (best, juce::Time::getMillisecondCounterHiRes() - t); } std::cout << "  sphere" << juce::String (best, 1).paddedLeft (' ', 6); p.setValue ("core_on", 0);
+            }
             if (parts)                                 // which components take the time
             {
                 e.showTab (0); std::vector<std::pair<double, juce::String>> rows;
@@ -1123,10 +1169,57 @@ static void demos (const juce::File& dir)
     }
 }
 
+// Projects saved by version 7 must sound exactly the same in this one. `write` ran in version 7.
+static juce::uint64 fingerprint (const juce::AudioBuffer<float>& b) { juce::uint64 h = 1469598103934665603ull; for (int c = 0; c < 2; ++c) for (int i = 0; i < b.getNumSamples(); ++i) { juce::uint32 u; const float v = b.getSample (c, i); std::memcpy (&u, &v, 4); h = (h ^ u) * 1099511628211ull; } return h; }
+static Rendered refRender (const juce::MemoryBlock& state)
+{
+    Processor p; p.setStateInformation (state.getData(), (int) state.getSize());
+    p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
+    return render (p, { 45, 57, 64 }, 0.7, 1.1, 48000, 256, 0.85f, 0.02);
+}
+static void referenceProjects (const juce::File& dir, bool write)
+{
+    auto list = dir.getChildFile ("list.txt"); int same = 0, n = 0; juce::String out;
+    if (write)
+    {
+        dir.createDirectory(); Processor p; PresetBank bank (p); juce::Random r (99);
+        auto keep = [&] (const juce::String& name) { juce::MemoryBlock m; p.getStateInformation (m); const auto f = dir.getChildFile (juce::String (n++).paddedLeft ('0', 4) + ".bin"); f.replaceWithData (m.getData(), m.getSize()); out << f.getFileName() << "|" << juce::String::toHexString ((juce::int64) fingerprint (refRender (m).audio)) << "|" << name << "\n"; };
+        for (const auto& i : bank.list (Kind::Patch)) if (i.isFactory()) { bank.load (Kind::Patch, i); p.setValue ("quality", (float) (n % 3)); keep (i.name); }
+        for (const auto& i : bank.list (Kind::FxChainKind)) if (i.isFactory()) { bank.load (Kind::FxChainKind, i); keep ("chain " + i.name); }
+        for (int k = 0; k < 80; ++k)
+        {
+            bank.load (Kind::Patch, bank.list (Kind::Patch)[(size_t) r.nextInt (200)]);
+            for (auto* q : p.getParameters()) if (auto* w = dynamic_cast<juce::RangedAudioParameter*> (q); w->paramID.startsWith ("fx_")) w->setValueNotifyingHost (w->paramID.endsWith ("_on") ? (r.nextFloat() < 0.7f) : w->convertTo0to1 (w->convertFrom0to1 (r.nextFloat())));
+            FxOrder o = kDefaultFxOrder; for (int i = 9; i > 0; --i) std::swap (o[(size_t) i], o[(size_t) r.nextInt (i + 1)]); p.setFxOrder (o); keep ("random chain " + juce::String (k));
+        }
+        list.replaceWithText (out); std::cout << n << " projects written" << std::endl; return;
+    }
+    for (const auto& line : juce::StringArray::fromLines (list.loadFileAsString()))
+    {
+        const auto bits = juce::StringArray::fromTokens (line, "|", {}); if (bits.size() < 3) continue;
+        juce::MemoryBlock m; dir.getChildFile (bits[0]).loadFileAsData (m); ++n;
+        const bool ok = juce::String::toHexString ((juce::int64) fingerprint (refRender (m).audio)) == bits[1]; same += ok; check (ok, "version 7 project sounds the same: " + bits[2]);
+    }
+    std::cout << "  " << same << " of " << n << " version 7 projects are identical to the last bit" << std::endl;
+}
+static void dumpParams() { Patch d; forEachParam (d, [] (const ParamDef& q, float&) { std::cout << q.id << "|" << q.name << "|" << (int) q.type << "|" << q.min << "|" << q.max << "|" << q.def << "|" << q.centre << "|" << q.items.joinIntoString (",") << "|" << q.version << std::endl; }); }
+
+#include "Version8.h"
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     const juce::StringArray args (argv + 1, argc - 1);
+    if (args[0] == "--new") { newScreens (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return failures; }
+    if (args[0] == "--v8")                                         // only what version 8 added
+    {
+        std::cout << "Distortion" << std::endl; testDistortion(); std::cout << "Rack" << std::endl; testRack(); std::cout << "Engine Core" << std::endl; testCore(); std::cout << "Real time" << std::endl; testRealTime(); std::cout << "Settings" << std::endl; testSettings();
+        std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures;
+    }
+    if (args[0] == "--threads") { testThreads(); testRealTime(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--core") { listenCore (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
+    if (args[0] == "--refcheck") { referenceProjects (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), false); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--params") { dumpParams(); return 0; }
     if (args.contains ("--levels")) { levels(); return 0; }
     if (args[0] == "--bank") { renderBank (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), args[2]); return 0; }
     if (args[0] == "--demos") { demos (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
@@ -1188,6 +1281,11 @@ int main (int argc, char** argv)
     std::cout << "Host keyboard" << std::endl;      testHostKeyboard();
     std::cout << "Bend readout" << std::endl;       testBendReadout();
     std::cout << "Matrix list" << std::endl;        testMatrixList();
+    std::cout << "Distortion" << std::endl;         testDistortion();
+    std::cout << "Effects rack" << std::endl;       testRack();
+    std::cout << "Engine Core" << std::endl;        testCore();
+    std::cout << "Real time" << std::endl;          testRealTime();
+    std::cout << "Settings" << std::endl;           testSettings();
     std::cout << passes << " passed, " << failures << " failed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

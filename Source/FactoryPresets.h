@@ -2,7 +2,8 @@
 //   id=value                      any parameter, in real units (see Params.h)
 //   mod=source>target:amount:via  fills the next free router slot (via is optional)
 //   on= notes= vel= gate= prob= rat= smod=   sequencer lanes, in `seqs` only; short lists repeat
-//   order=0,8,1,...               effect order
+//   order=0,8,1,...               effect order, by home effect
+//   b=dist b.type=12 b.drive=.4   puts another effect in unit B, then sets its controls
 #pragma once
 #include <utility>
 
@@ -330,6 +331,19 @@ inline const Def patches[] =
     { "Glitch Tick", PERC "Toms and perc", "glitch,micro,digital", DRUM "o1_table=7 o1_pos=.8 o1_oct=2 mod=rnd>pitch:.6 mod=rnd>pan:.7 mod=lfo1>pitch:.6 l1_shape=5 l1_rate=40 mod=max>lfo1:.5 ring=.6 o2_table=1 o2_semi=6 " HIT(.09) "f1_type=2 f1_cutoff=900 order=8,0,2,1,3,4,5,9,6,7 fx_cmp_on=1 fx_cmp_gain=8 fx_dist_on=1 fx_dist_type=3 fx_dist_drive=.5 fx_dist_tone=1 fx_flt_on=1 fx_flt_type=1 fx_flt_freq=700 volume=-3.6 " },
     { "Scrapyard Hit", PERC "Toms and perc", "scrap,industrial,layered", DRUM "o1_table=9 o1_pos=1 o1_oct=-1 o1_uni=5 o1_detune=1 o2_table=1 o2_semi=6 o2_fine=22 fm=.6 mod=env2>noise:.7 mod=env3>pitch:.3 " SNAP(.06) DROP(.05) HIT(.7) "f1_type=4 f1_cutoff=1500 f1_res=.1 fx_dist_on=1 fx_dist_type=1 fx_dist_drive=.45 fx_rev_on=1 fx_rev_size=.3 fx_rev_decay=1.2 fx_rev_mix=.26 fx_cmp_on=1 volume=-1.9 " },
     { "Vacuum Pop", PERC "Toms and perc", "one-shot,reversed,suction", DRUM "o1_table=3 o1_oct=0 mod=env3>pitch:-.72 " DROP(.16) "noise_level=.3 noise_colour=1 e1_a=.045 " HIT(.03) "f1_type=0 f1_cutoff=500 f1_env=.6 e2_a=.045 " SNAP(.03) "fx_cmp_on=1 fx_cmp_gain=8 fx_rev_on=1 fx_rev_size=.4 fx_rev_decay=1 fx_rev_mix=.2 volume=0.8 " },
+    // ---- Version 8: Engine Core and the reconfigurable rack. Added at the end, so every older preset keeps its number
+    { "Orbital Throat", "Lead", "core,vocal,moving", SUPER1 "o1_table=0 o2_on=1 o2_oct=1 o2_level=.3 o2_uni=3 f1_cutoff=9000 core_on=1 core_x=.3 core_y=.58 core_amount=.9 core_drive=.25 core_motion=.4 core_orbit=2 core_sync=1 core_div=3 mod=wheel>corey:.4 e1_r=.3 " PING "fx_dly_mix=.2 " HALL "fx_rev_mix=.25 volume=-6.6 " },
+    { "Steel Sun Lead", "Lead", "core,metallic,bright", SUPER1 "o2_on=1 o2_table=1 o2_oct=1 o2_level=.4 f1_cutoff=8000 core_on=1 core_x=.68 core_y=.45 core_amount=.75 core_feedback=.3 core_spread=.7 mod=env2>corey:.35 e2_d=.6 mod=wheel>corex:.4 fx_dist_on=1 fx_dist_type=4 fx_dist_drive=.2 " HALL "fx_rev_mix=.26 volume=-10.4 " },
+    { "Reactor Reese", "Bass", "core,reese,hollow,wide", "o1_oct=-1 o1_uni=4 o1_detune=.34 o1_spread=.7 o2_on=1 o2_oct=-1 o2_fine=-13 o2_uni=3 o2_detune=.3 sub_level=.45 sub_oct=0 f1_cutoff=1600 f1_res=.15 core_on=1 core_x=.14 core_y=.6 core_amount=.85 core_body=1 core_drive=.45 core_motion=.35 core_rate=.17 core_spread=.6 a=dist a.type=15 a.drive=.35 a.tone=.6 voice_mode=2 glide=.07 e1_s=1 e1_r=.12 mod=wheel>corey:.4 volume=-9.3 " },
+    { "Coreform Growl", "Bass", "core,growl,wobble,vocal", "o1_table=6 o1_pos=.35 o1_oct=-1 o1_uni=2 o1_detune=.12 sub_level=.5 sub_oct=0 f1_cutoff=5000 core_on=1 core_x=.36 core_y=.75 core_amount=1 core_body=1 core_drive=.65 mod=lfo2>corex:.3 mod=lfo2>corey:.2 l2_sync=1 l2_div=4 fx_dist_on=1 fx_dist_type=13 fx_dist_drive=.4 fx_dist_x1=.15 fx_cmp_on=1 voice_mode=2 glide=.04 e1_s=1 e1_r=.08 volume=-1.7 " },
+    { "Foundry Floor", "Bass", "core,industrial,metallic,hard", "o1_table=1 o1_oct=-1 o2_on=1 o2_oct=-1 o2_table=8 o2_level=.5 fm=.15 sub_level=.55 sub_oct=0 f1_cutoff=3200 f1_drive=.3 core_on=1 core_x=.6 core_y=.8 core_amount=.95 core_body=1 core_drive=.7 core_feedback=.4 fx_dist_on=1 fx_dist_type=5 fx_dist_drive=.35 fx_cmp_on=1 e1_s=.8 e1_d=.3 e1_r=.1 voice_mode=1 volume=-4.6 " },
+    { "Breathing Glass", "Pad", "core,vocal,soft,wide", "o1_uni=6 o1_detune=.3 o1_spread=1 o2_on=1 o2_table=3 o2_oct=1 o2_level=.35 f1_cutoff=5200 core_on=1 core_x=.38 core_y=.3 core_amount=.75 core_spread=.9 core_motion=.3 core_orbit=3 core_rate=.11 core_drive=.05 e1_a=.9 e1_s=.9 e1_r=1.8 fx_cho_on=1 fx_cho_mix=.35 " HALL "fx_rev_mix=.42 fx_rev_decay=6 volume=-8.9 " },
+    { "Hollow Cathedral", "Pad", "core,hollow,dark,slow", "o1_table=2 o1_uni=5 o1_detune=.25 o1_spread=.9 o2_on=1 o2_oct=-1 o2_level=.5 o2_uni=4 o2_detune=.22 f1_cutoff=3000 core_on=1 core_x=.04 core_y=.45 core_amount=.85 core_feedback=.5 core_spread=.6 e1_a=1.4 e1_s=1 e1_r=2.4 mod=lfo3>corex:.2 l3_rate=.08 i=rev i.size=.4 i.decay=1.4 i.mix=.25 " HALL "fx_rev_mix=.4 fx_rev_decay=8 volume=-11.6 " },
+    { "Struck Lattice", "Pluck", "core,metallic,bell,tuned", "o1_table=3 o2_on=1 o2_table=0 o2_level=.5 o2_uni=3 o2_detune=.15 f1_cutoff=2500 f1_env=.45 e2_d=.18 e1_s=0 e1_d=.7 e1_r=.7 core_on=1 core_x=.68 core_y=.5 core_amount=.85 core_feedback=.35 core_spread=.6 mod=env2>corey:.3 " PING "fx_dly_mix=.28 " HALL "fx_rev_mix=.3 volume=-5.5 " },
+    { "String Theory", "Pluck", "core,resonant,string", "o1_table=0 o1_uni=2 o1_detune=.08 noise_level=.12 f1_cutoff=1800 f1_env=.5 e2_d=.09 e1_s=0 e1_d=.5 e1_r=.9 core_on=1 core_x=1 core_y=.6 core_amount=.85 core_feedback=.8 core_body=.4 " PING "fx_dly_mix=.22 " HALL "fx_rev_mix=.24 volume=-8.4 " },
+    { "Dial Tone Dreams", "Arp", "rate,lo-fi,y2k", "o1_table=1 o1_uni=2 o1_detune=.1 o2_on=1 o2_oct=1 o2_level=.35 f1_cutoff=6000 e1_s=.2 e1_d=.25 e1_r=.25 a=dist a.type=12 a.drive=.05 a.x1=.55 a.mix=.6 mod=lfo2>a:.15 " PING "fx_dly_mix=.3 fx_dly_fb=.5 j=dist j.type=0 j.drive=.12 i=rev i.mix=.28 i.decay=2.6 volume=-5 " },
+    { "Octave Riot", "Lead", "distorted,rectified,hard", SUPER1 "o1_oct=-1 f1_cutoff=7000 fx_dist_on=1 fx_dist_type=9 fx_dist_drive=.4 fx_dist_mix=.65 b=dist b.type=1 b.drive=.2 mod=wheel>a:.4 fx_eq_on=1 fx_eq_lg=-3 " HALL "fx_rev_mix=.18 volume=-9.9 " },
+    { "Meltdown Protocol", "FX", "core,chaos,riser", "o1_table=9 o1_pos=.4 o1_uni=5 o1_detune=.6 noise_level=.2 f1_cutoff=9000 core_on=1 core_x=.6 core_y=.95 core_amount=1 core_feedback=.9 core_drive=.8 core_motion=.6 core_orbit=3 core_rate=1.4 mod=env3>coretune:.5 e3_a=3 e3_s=1 b=dist b.type=14 b.drive=.2 b.mix=.4 " HALL "fx_rev_mix=.35 e1_a=.2 e1_s=1 e1_r=.8 volume=-5.6 " },
 };
 
 inline const Def oscs[] =
@@ -366,6 +380,11 @@ inline const Def chains[] =
     { "Sampler 12-bit", "Creative", "crush,vintage", "fx_dist_on=1 fx_dist_type=3 fx_dist_drive=.25 fx_eq_on=1 fx_eq_hg=-3 fx_eq_mg=2 fx_eq_mf=1800 fx_cho_on=1 fx_cho_mix=.15 " },
     { "Frozen Cathedral", "Space", "reverb,huge", "fx_rev_on=1 fx_rev_size=1 fx_rev_decay=14 fx_rev_damp=.3 fx_rev_mix=.55 fx_eq_on=1 fx_eq_lg=-6 fx_eq_lf=250 fx_wid_on=1 fx_wid_width=1.6 " },
     { "Pluck Sparkler", "Mix", "delay,chorus", "fx_cho_on=1 fx_cho_mix=.2 fx_eq_on=1 fx_eq_hg=4 " PING "fx_dly_mix=.38 fx_dly_fb=.55 fx_dly_tone=.85 " HALL "fx_rev_mix=.25 " },
+    { "Triple Distortion", "Creative", "distortion,stacked", "a=dist a.type=4 a.drive=.35 b=dist b.type=15 b.drive=.4 b.tone=.7 e=dist e.type=0 e.drive=.2 c=eq c.mg=-4 c.mf=500 " },
+    { "Echo in a Crusher", "Creative", "delay,rate,lo-fi", "a=dly a.div=7 a.fb=.5 a.mix=.35 b=dist b.type=12 b.drive=.1 b.x1=.5 b.mix=.5 c=rev c.decay=1.8 c.mix=.2 i=none j=none " },
+    { "Parallel Halls", "Space", "reverb,double", "i=rev i.size=.25 i.decay=.7 i.mix=.2 j=rev j.size=1 j.decay=7 j.mix=.3 h=wid h.width=1.5 " },
+    { "Two Tape Stops", "Creative", "delay,double", "h=dly h.sync=0 h.time=190 h.fb=.3 h.mix=.3 h.tone=.4 i=dly i.div=5 i.fb=.45 i.mix=.25 j=rev j.mix=.25 " },
+    { "Reese Rack", "Bass", "reese,distortion,moving", "a=dist a.type=13 a.drive=.5 a.x1=.2 b=pha b.rate=.12 b.mix=.35 e=dist e.type=15 e.drive=.35 e.tone=.65 f=cmp f.thr=-20 f.gain=4 h=wid h.width=1.2 " },
 };
 
 inline const Def seqs[] =
@@ -447,7 +466,30 @@ inline const Def seqs[] =
 // Patches whose sequence has a different name. Otherwise a patch goes with the pattern of the same name.
 inline const std::pair<const char*, const char*> patternFor[] =
 {
-    { "Cyber Arp 16", "Arp Up/Down 2 Oct" }, { "Hypnotic Gate", "Trance Gate" }, { "Rolling Engine", "Rolling 16ths" }, { "Uplift Sequence", "Uplifting Hook" },
+    { "Cyber Arp 16", "Arp Up/Down 2 Oct" }, { "Hypnotic Gate", "Trance Gate" }, { "Rolling Engine", "Rolling 16ths" }, { "Uplift Sequence", "Uplifting Hook" }, { "Dial Tone Dreams", "Broken Modem" },
+};
+
+// Engine Core presets.
+inline const Def cores[] =
+{
+    { "Glass Throat", "Vocal", "vowel,lead", "core_x=.27 core_y=.5 core_amount=.85 core_feedback=.2 core_drive=.2 core_body=.6 core_spread=.4 " },
+    { "Talking Wire", "Vocal", "vowel,moving", "core_x=.33 core_y=.62 core_amount=.95 core_feedback=.25 core_drive=.35 core_motion=.42 core_orbit=2 core_sync=1 core_div=3 core_body=.7 " },
+    { "Whisper Choir", "Vocal", "soft,pad", "core_x=.38 core_y=.25 core_amount=.7 core_feedback=.1 core_drive=.05 core_spread=.9 core_motion=.18 core_orbit=3 core_rate=.12 core_tone=.15 " },
+    { "Empty Hall", "Hollow", "dark,pad", "core_x=0 core_y=.4 core_amount=.8 core_feedback=.45 core_drive=.1 core_spread=.6 core_tone=-.2 " },
+    { "Pipe Organ Ghost", "Hollow", "odd,tuned", "core_x=.05 core_y=.72 core_amount=.9 core_feedback=.65 core_drive=.12 core_body=.35 " },
+    { "Hollow Reese", "Bass", "reese,moving", "core_x=.12 core_y=.55 core_amount=.8 core_feedback=.35 core_drive=.45 core_body=1 core_spread=.7 core_motion=.3 core_orbit=0 core_rate=.18 " },
+    { "Growl Engine", "Bass", "growl,wobble", "core_x=.36 core_y=.78 core_amount=1 core_feedback=.3 core_drive=.7 core_body=1 core_motion=.5 core_orbit=1 core_sync=1 core_div=4 " },
+    { "Sub Safe Grit", "Bass", "gritty,solid", "core_x=.55 core_y=.6 core_amount=.75 core_feedback=.15 core_drive=.85 core_body=1 core_tone=-.1 " },
+    { "Struck Steel", "Metallic", "bell,bright", "core_x=.67 core_y=.5 core_amount=.8 core_feedback=.25 core_drive=.1 core_body=.4 core_spread=.6 core_tone=.15 " },
+    { "Robot Foundry", "Metallic", "industrial,hard", "core_x=.62 core_y=.88 core_amount=1 core_feedback=.55 core_drive=.75 core_body=.8 core_tone=-.15 " },
+    { "Shard Drift", "Metallic", "texture,slow", "core_x=.7 core_y=.42 core_amount=.85 core_feedback=.4 core_spread=1 core_motion=.35 core_orbit=3 core_rate=.09 core_body=.3 " },
+    { "Tuned String", "Resonant", "tuned,plucked", "core_x=1 core_y=.55 core_amount=.8 core_feedback=.7 core_drive=.08 core_body=.45 " },
+    { "Power Harmonics", "Resonant", "lead,bright", "core_x=.95 core_y=.72 core_amount=.9 core_feedback=.45 core_drive=.4 core_body=.6 core_tone=.1 " },
+    { "Fifth Shadow", "Resonant", "tuned,wide", "core_x=.9 core_y=.48 core_amount=.75 core_tune=7 core_feedback=.5 core_spread=.8 core_body=.7 " },
+    { "Fixed Machine Hum", "Texture", "drone,fixed pitch", "core_x=.82 core_y=.65 core_amount=.85 core_track=0 core_tune=-5 core_feedback=.6 core_drive=.3 " },
+    { "Full Orbit", "Texture", "moving,all four", "core_x=.5 core_y=.5 core_amount=.85 core_motion=1 core_orbit=0 core_sync=1 core_div=0 core_feedback=.3 core_drive=.25 " },
+    { "Gentle Halo", "Subtle", "polish,wide", "core_x=.85 core_y=.18 core_amount=.45 core_feedback=.15 core_drive=.05 core_spread=.7 core_mix=.7 " },
+    { "Meltdown", "Extreme", "chaos,loud", "core_x=.6 core_y=1 core_amount=1 core_feedback=1 core_drive=1 core_body=.7 core_motion=.55 core_orbit=3 core_rate=1.6 " },
 };
 
 // Single-effect presets; `category` holds the effect's parameter prefix.
@@ -456,6 +498,19 @@ inline const Def units[] =
     { "Warm Tube", "fx_dist_", "", "fx_dist_drive=.25 fx_dist_tone=.65 " },
     { "Hard Clip Kick", "fx_dist_", "", "fx_dist_type=1 fx_dist_drive=.6 fx_dist_tone=.55 " },
     { "Lo-fi Crush", "fx_dist_", "", "fx_dist_type=3 fx_dist_drive=.5 " },
+    { "Glowing Triode", "fx_dist_", "", "fx_dist_type=4 fx_dist_drive=.35 fx_dist_tone=.7 fx_dist_bias=.15 " },
+    { "Torn Speaker", "fx_dist_", "", "fx_dist_type=5 fx_dist_drive=.55 fx_dist_x1=.35 fx_dist_tone=.5 " },
+    { "Creamy Pedal", "fx_dist_", "", "fx_dist_type=6 fx_dist_drive=.5 fx_dist_x1=.45 " },
+    { "Brass Edge", "fx_dist_", "", "fx_dist_type=7 fx_dist_drive=.4 fx_dist_x1=.85 fx_dist_thr=-6 " },
+    { "Nasal Half", "fx_dist_", "", "fx_dist_type=8 fx_dist_drive=.2 fx_dist_mix=.7 " },
+    { "Octave Fury", "fx_dist_", "", "fx_dist_type=9 fx_dist_drive=.45 fx_dist_x1=1 fx_dist_mix=.6 " },
+    { "Seventh Harmonic", "fx_dist_", "", "fx_dist_type=10 fx_dist_drive=.6 fx_dist_x1=.5 fx_dist_x2=.1 fx_dist_mix=.6 " },
+    { "Two Bit Hero", "fx_dist_", "", "fx_dist_type=11 fx_dist_drive=.2 fx_dist_x1=.1 " },
+    { "Dial-up Metal", "fx_dist_", "", "fx_dist_type=12 fx_dist_drive=.1 fx_dist_x1=.35 fx_dist_x2=.1 " },
+    { "Solid Low, Torn Top", "fx_dist_", "", "fx_dist_type=13 fx_dist_drive=.6 fx_dist_x1=.2 fx_dist_x2=.7 fx_dist_x3=.8 " },
+    { "Integer Overflow", "fx_dist_", "", "fx_dist_type=14 fx_dist_drive=.35 fx_dist_x1=.4 fx_dist_tone=.6 " },
+    { "Reese Shredder", "fx_dist_", "", "fx_dist_type=15 fx_dist_drive=.6 fx_dist_x1=.4 fx_dist_x2=.7 fx_dist_tone=.6 " },
+    { "Broken Fuzzbox", "fx_dist_", "", "fx_dist_type=16 fx_dist_drive=.55 fx_dist_x1=.4 fx_dist_x2=.5 fx_dist_tone=.55 " },
     { "Lead Presence", "fx_eq_", "", "fx_eq_lg=-5 fx_eq_mg=2 fx_eq_mf=2800 fx_eq_hg=3 " },
     { "Bass Weight", "fx_eq_", "", "fx_eq_lg=4 fx_eq_lf=90 fx_eq_mg=-3 fx_eq_mf=350 " },
     { "Rumble Cut", "fx_flt_", "", "fx_flt_type=1 fx_flt_freq=140 " },

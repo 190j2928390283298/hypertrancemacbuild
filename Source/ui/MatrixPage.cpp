@@ -9,8 +9,8 @@ using Point = juce::Point<float>;
 namespace
 {
     constexpr float kBayHeight = 413, kFloor = 404;       // cables come to rest on the lower rail
-    const juce::Rectangle<float> kSources { 4, 4, 228, kBayHeight }, kWork { 236, 4, 540, kBayHeight }, kDests { 780, 4, 456, kBayHeight };
-    const juce::Rectangle<float> kStrip { 241, 22, 530, 48 };
+    const juce::Rectangle<float> kSources { 4, 4, 228, kBayHeight }, kWork { 236, 4, 386, kBayHeight }, kDests { 626, 4, 610, kBayHeight };
+    const juce::Rectangle<float> kStrip { 241, 22, 376, 68 };                           // its tallest, with a cable selected
     constexpr float kJack = 30, kGrab = 16;
 
     // Three columns of outputs, reading order.
@@ -18,7 +18,14 @@ namespace
     // Four columns of inputs, grouped by the part of the synth they feed.
     constexpr int kInputs[4][8] = { { dPitch1, dPos1, dLvl1, dPan1, dDetune1, dFm, dRing, dSub }, { dPitch2, dPos2, dLvl2, dPan2, dDetune2, dNoise, dPitch, dDetune },
                                     { dCut1, dRes1, dDrive1, dCut2, dRes2, dCut12, dAmp, dPan }, { dLfo1, dLfo2, dDist, dFxCut, dDelayMix, dRevMix, dWidth, 0 } };
-    constexpr const char* kInputHeads[4] = { "Oscillator 1", "Oscillator 2", "Filter and amp", "LFO and effects" };
+    // Then three narrow ones: the main control and the mix of each effects unit, and Engine Core.
+    constexpr const char* kInputHeads[7] = { "Oscillator 1", "Oscillator 2", "Filter and amp", "LFO and effects", "FX main", "FX mix", "Core" };
+    constexpr float kColumnX[7] = { 632, 736, 840, 944, 1048, 1104, 1158 };
+    juce::String shortName (int d)
+    {
+        if (d >= dCoreX) return juce::StringArray { "X", "Y", "Amount", "Tune" }[d - dCoreX];
+        return d >= dFxMain ? juce::String::charToString ((juce::juce_wchar) ('A' + (d - dFxMain) % 10)) : choices::dests()[d];
+    }
 
     float smoothTowards (float now, float target) { return std::abs (target - now) < 0.004f ? target : now + (target - now) * 0.5f; }
 }
@@ -32,7 +39,9 @@ Point PatchBay::outputJack (int source)
 }
 Point PatchBay::inputJack (int dest)
 {
-    for (int c = 0; c < 4; ++c) for (int r = 0; r < 8; ++r) if (kInputs[c][r] == dest && dest > 0) return { kDests.getX() + 24 + (float) c * 112, 59 + (float) r * 46 };
+    if (dest >= dCoreX)  return { kColumnX[6] + 18, 59 + (float) (dest - dCoreX) * 46 };
+    if (dest >= dFxMain) return { kColumnX[4 + (dest - dFxMain) / 10] + 18, 57 + (float) ((dest - dFxMain) % 10) * 37 };
+    for (int c = 0; c < 4; ++c) for (int r = 0; r < 8; ++r) if (kInputs[c][r] == dest && dest > 0) return { kColumnX[c] + 18, 59 + (float) r * 46 };
     return {};
 }
 
@@ -52,7 +61,7 @@ PatchBay::PatchBay (Ui& u, MatrixSelection& s)
 void PatchBay::resized()
 {
     backdrop.invalidate();
-    invert.setBounds (594, 34, 50, 22); polarity.setBounds (646, 34, 64, 22); remove.setBounds (712, 34, 54, 22);
+    invert.setBounds (250, 65, 56, 20); polarity.setBounds (309, 65, 72, 20); remove.setBounds (384, 65, 60, 20);
 }
 
 void PatchBay::setActive (bool on)
@@ -554,7 +563,7 @@ void PatchBay::selectionChanged()
         depth->isDepth = true;
         depth->showValueAlways = true;
         addAndMakeVisible (*depth);
-        depth->setBounds (545, 23, 46, 46);
+        depth->setBounds (561, 29, 50, 52);
     }
     refreshStrip();
     repaint();
@@ -595,15 +604,13 @@ void PatchBay::paintBackground (juce::Graphics& g)
         g.setColour (cableColour (s)); g.fillRect (c.x - 30, c.y - 4, 3.0f, 8.0f);                 // cable family
         if (i % 3 == 0 && i > 0) { g.setColour (shade); g.fillRect (kSources.getX() + 8, c.y - 32, 212.0f, 1.0f); g.setColour (steel.withAlpha (0.4f)); g.fillRect (kSources.getX() + 8, c.y - 31, 212.0f, 1.0f); }
     }
-    for (int c = 0; c < 4; ++c)
+    for (int c = 0; c < 7; ++c)
     {
-        const float x = kDests.getX() + 6 + (float) c * 112;
-        drawText (g, kInputHeads[c], { x, 24, 108, 12 }, 10, wellInk, juce::Justification::centredLeft, true);
+        const float x = kColumnX[c];
+        drawText (g, kInputHeads[c], { x, 24, c < 4 ? 100.0f : c < 6 ? 53.0f : 70.0f, 12 }, 10, wellInk, juce::Justification::centredLeft, true);
         if (c > 0) { g.setColour (shade); g.fillRect (x - 3, 23.0f, 1.0f, 386.0f); g.setColour (steel.withAlpha (0.4f)); g.fillRect (x - 2, 23.0f, 1.0f, 386.0f); }
-        for (int r = 0; r < 8; ++r)
-            if (const int d = kInputs[c][r]; d > 0) drawArt (g, Art::jack, juce::Rectangle<float> (kJack, kJack).withCentre (inputJack (d)));
     }
-    lcd (g, kStrip);
+    for (int d = 1; d < kNumDests; ++d) drawArt (g, Art::jack, juce::Rectangle<float> (kJack, kJack).withCentre (inputJack (d)));
 }
 
 void PatchBay::paintJacks (juce::Graphics& g)
@@ -652,9 +659,9 @@ void PatchBay::paintJacks (juce::Graphics& g)
         juce::Colour col = volt;
         for (const auto& k : cables) if (k.on && k.dst == d) col = cableColour (k.src);
         state ({ false, d }, c, dstUsed[d] > 0, dstUsed[d] > 1 ? wellInk : col);
-        const bool on = dstUsed[d] > 0;
-        if (on) meter ({ c.x + 19, c.y + 5, 60, 3 }, destLevel[(size_t) d], true);
-        if (dstUsed[d] > 1) drawText (g, "x" + juce::String (dstUsed[d]), { c.x + 19, c.y + 10, 60, 10 }, 10, notice, juce::Justification::centredLeft, true);
+        const bool on = dstUsed[d] > 0; const float w = d >= dCoreX ? 30.0f : d >= dFxMain ? 16.0f : 56.0f;
+        if (on) meter ({ c.x + 19, c.y + 5, w, 3 }, destLevel[(size_t) d], true);
+        if (dstUsed[d] > 1) drawText (g, "x" + juce::String (dstUsed[d]), { c.x + 19, c.y + 10, w, 10 }, 10, notice, juce::Justification::centredLeft, true);
     }
 }
 
@@ -701,8 +708,14 @@ void PatchBay::paintTag (juce::Graphics& g, int i, float strength) const
 
 void PatchBay::paintStrip (juce::Graphics& g)
 {
-    const auto text = kStrip.reduced (9, 6).withWidth (selection.slot >= 0 && mode != Mode::plugging ? 290.0f : 510.0f);
-    const auto top = text.withHeight (16), low = text.withTop (text.getY() + 20);
+    const auto text = kStrip.reduced (9, 5).withWidth (selection.slot >= 0 && mode != Mode::plugging ? 308.0f : 358.0f);
+    const auto top = text.withHeight (16), low = text.withTop (text.getY() + 18).withHeight (16);
+    // A dark edge keeps the words readable where a cable passes behind them
+    auto drawText = [] (juce::Graphics& to, const juce::String& s, juce::Rectangle<float> r, float size, juce::Colour c, juce::Justification j, bool bold = false)
+    {
+        for (const auto& o : { Point (1, 0), Point (-1, 0), Point (0, 1), Point (0, -1), Point (1, 1), Point (-1, -1) }) theme::drawText (to, s, r + o, size, screen, j, bold);
+        theme::drawText (to, s, r, size, c, j, bold);
+    };
     if (mode == Mode::plugging)
     {
         const auto r = routing::get (ui.proc, grabbed);
@@ -710,7 +723,7 @@ void PatchBay::paintStrip (juce::Graphics& g)
         const auto a = movingOutput ? (snap.valid() ? choices::sources()[snap.index] : juce::String ("...")) : choices::sources()[src];
         const auto b = movingOutput ? choices::dests()[dst] : (snap.valid() ? choices::dests()[snap.index] : juce::String ("..."));
         drawText (g, a + " > " + b, top, 10, hot, juce::Justification::centredLeft, true);
-        drawText (g, snap.valid() ? "Release to patch." : grabbed >= 0 ? "Drop on another socket to move it, or on empty space to unplug it." : "Drop on a lit socket.", low, 10, ice, juce::Justification::centredLeft);
+        drawText (g, snap.valid() ? "Release to patch." : grabbed >= 0 ? "Drop on another socket, or on empty space to unplug." : "Drop on a lit socket.", low, 10, ice, juce::Justification::centredLeft);
         return;
     }
     if (const int s = selection.slot; s >= 0)
@@ -726,7 +739,7 @@ void PatchBay::paintStrip (juce::Graphics& g)
     const int n = routing::count (ui.proc);
     drawText (g, focus.valid() ? (focus.output ? choices::sources()[focus.index] + " output" : choices::dests()[focus.index] + " input") : "Cables " + juce::String (n).paddedLeft ('0', 2) + "/" + juce::String (kNumMatrix),
               top, 10, hot, juce::Justification::centredLeft, true);
-    drawText (g, messageTicks > 0 ? message : "Drag from an output socket to an input socket. Click a cable to select it.", low, 10, messageTicks > 0 ? violet : ice, juce::Justification::centredLeft);
+    drawText (g, messageTicks > 0 ? message : "Drag from an output to an input. Click a cable to select it.", low, 10, messageTicks > 0 ? violet : ice, juce::Justification::centredLeft);
 }
 
 void PatchBay::paint (juce::Graphics& g)
@@ -734,12 +747,16 @@ void PatchBay::paint (juce::Graphics& g)
     backdrop.draw (g, *this, [this] (juce::Graphics& b) { paintBackground (b); });
     paintJacks (g);
 
+    // The strip is part of the back wall of the workspace. Cables always pass in front of it.
+    const auto clip = g.getClipBounds();
+    const auto strip = kStrip.withHeight (selection.slot >= 0 && mode != Mode::plugging ? kStrip.getHeight() : 44.0f);
+    if (clip.toFloat().intersects (strip)) { lcd (g, strip); glass (g, strip); }
+
     // Selected and hovered cables are drawn last, so they sit on top of the bundle.
     std::array<int, kNumMatrix> order; int n = 0;
     for (int i = 0; i < kNumMatrix; ++i) if (cables[(size_t) i].on && i != selection.slot && i != hoverCable) order[(size_t) n++] = i;
     for (int i : { hoverCable, selection.slot }) if (i >= 0 && cables[(size_t) i].on && std::find (order.begin(), order.begin() + n, i) == order.begin() + n) order[(size_t) n++] = i;
 
-    const auto clip = g.getClipBounds();
     for (int k = 0; k < n; ++k)
     {
         const int i = order[(size_t) k];
@@ -762,10 +779,13 @@ void PatchBay::paint (juce::Graphics& g)
     bool srcOn[kNumSources] = {}, dstOn[kNumDests] = {};
     for (const auto& c : cables) if (c.on) srcOn[c.src] = dstOn[c.dst] = true;
     for (int s = 1; s < kNumSources; ++s) name (choices::sources()[s], juce::Rectangle<float> (74, 12).withCentre (outputJack (s) - Point (0, 24)), srcOn[s], juce::Justification::centred);
-    for (int d = 1; d < kNumDests; ++d)   name (choices::dests()[d], juce::Rectangle<float> (72, 12).withPosition (inputJack (d) + Point (19, -11)), dstOn[d], juce::Justification::centredLeft);
+    for (int d = 1; d < kNumDests; ++d)   name (shortName (d), juce::Rectangle<float> (d >= dCoreX ? 40.0f : d >= dFxMain ? 18.0f : 70.0f, 12).withPosition (inputJack (d) + Point (19, d >= dFxMain && d < dCoreX ? -7.0f : -11.0f)), dstOn[d], juce::Justification::centredLeft);
 
     for (int k = 0; k < n; ++k) if (mode != Mode::plugging) paintTag (g, order[(size_t) k], lights.get (500 + order[(size_t) k]));
 
+    if (clip.toFloat().intersects (strip)) paintStrip (g);
+
+    // Whatever is in the hand or on its way is in front of everything
     for (const auto& q : ghosts)
     {
         const float a = juce::jlimit (0.0f, 1.0f, q.life * 1.4f);
@@ -785,9 +805,6 @@ void PatchBay::paint (juce::Graphics& g)
         skin().emptyBay (g, kWork);
         drawText (g, "Nothing is patched yet. Drag from any output to any input.", kWork.withTrimmedTop (170).withHeight (20), 10, juce::Colours::white, juce::Justification::centred, true);
     }
-
-    // The strip is a panel in front of the cables
-    if (clip.toFloat().intersects (kStrip)) { lcd (g, kStrip); paintStrip (g); glass (g, kStrip); }
 }
 
 // ------------------------------------------------------------------ Router

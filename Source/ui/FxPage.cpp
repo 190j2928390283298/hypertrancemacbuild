@@ -4,58 +4,83 @@ namespace ht
 {
 using namespace theme;
 
-const FxSpec& fxSpec (int id)
+FxCard::FxCard (Ui& u, int index)
+    : Ticking (u), unit (index), ui (u), on (u, u.proc.fxOnId (index), {}), effect (u),
+      presets ("Presets", "Presets for this effect, and copy, paste and clear.", [this] { showPresets(); })
 {
-    static const FxSpec specs[kNumFx] =
-    {
-        { "fx_dist_", "Distortion", { { "drive", "Drive" }, { "tone", "Tone" }, { "mix", "Mix" } }, { { "type", "" } } },
-        { "fx_eq_",   "EQ", { { "lg", "Low" }, { "mg", "Mid" }, { "hg", "High" }, { "mix", "Mix" }, { "lf", "Low Hz" }, { "mf", "Mid Hz" }, { "hf", "High Hz" }, { "mq", "Mid Q" } }, {} },
-        { "fx_flt_",  "Filter", { { "freq", "Freq" }, { "res", "Reso" }, { "mix", "Mix" } }, { { "type", "" } } },
-        { "fx_cho_",  "Chorus", { { "rate", "Rate" }, { "depth", "Depth" }, { "fb", "Feedback" }, { "mix", "Mix" } }, {} },
-        { "fx_fla_",  "Flanger", { { "rate", "Rate" }, { "depth", "Depth" }, { "fb", "Feedback" }, { "mix", "Mix" } }, {} },
-        { "fx_pha_",  "Phaser", { { "rate", "Rate" }, { "depth", "Depth" }, { "fb", "Feedback" }, { "mix", "Mix" } }, {} },
-        { "fx_dly_",  "Delay", { { "time", "Time" }, { "fb", "Feedback" }, { "tone", "Tone" }, { "mix", "Mix" } }, { { "div", "" }, { "sync", "Sync" }, { "pp", "Ping-pong" } } },
-        { "fx_rev_",  "Reverb", { { "size", "Size" }, { "decay", "Decay" }, { "damp", "Damping" }, { "mix", "Mix" } }, {} },
-        { "fx_cmp_",  "Compressor", { { "thr", "Threshold" }, { "ratio", "Ratio" }, { "gain", "Makeup" }, { "mix", "Mix" }, { "att", "Attack" }, { "rel", "Release" } }, {} },
-        { "fx_wid_",  "Widener", { { "width", "Width" }, { "haas", "Haas" }, { "mix", "Mix" } }, {} },
-    };
-    return specs[id];
+    for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &effect, (juce::Component*) &presets }) addAndMakeVisible (c);
+    static constexpr int menuOrder[] = { fxDist, fxComp, fxEq, fxFilter, fxPhaser, fxFlanger, fxChorus, fxWiden, fxDelay, fxReverb };
+    for (int k : menuOrder) effect.addItem (fxType (k).name, k + 1);
+    effect.addSeparator(); effect.addItem ("Empty", fxEmpty + 1);
+    effect.setTooltip ("The effect in this unit. Any unit can hold any effect, more than once if you like. Settings are remembered when you change back.");
+    effect.setTitle ("Effect in unit " + unitName (unit));
+    effect.onChange = [this] { if (const int next = effect.getSelectedId() - 1; next >= 0 && next != ui.proc.fxIn (unit)) { ui.proc.setFx (unit, next); tick(); } };
+    rebuild();
 }
 
-FxCard::FxCard (Ui& u, int fxId)
-    : Ticking (u), id (fxId), ui (u), on (u, param ("on"), fxSpec (fxId).name),
-      presets ("Presets", "Presets for this effect only.", [this] { showPresets(); })
+void FxCard::rebuild()
 {
-    on.setTooltip ("Switch this effect on or off.");
-    addAndMakeVisible (on);
-    addAndMakeVisible (presets);
-    for (const auto& [suffix, name] : fxSpec (id).extras)
+    id = ui.proc.fxIn (unit); dist = id == fxDist ? (int) val ("type") : -1;
+    effect.setSelectedId (id + 1, juce::dontSendNotification);
+    knobs.clear(); controls.clear(); distMenu = nullptr; division = nullptr; time = nullptr; last.clear(); grabbed = -1;
+    on.setVisible (id != fxEmpty);
+    on.attach (ui, ui.proc.fxOnId (unit)); on.setTooltip ("Switch this effect on or off.");
+    const auto& t = fxType (id);
+    auto knob = [&] (int c, const char* label) { auto* k = knobs.add (new Knob (ui, ui.proc.fxId (unit, c), label)); k->beFx (unit, c); addAndMakeVisible (k); return k; };
+    auto menu = [&] (int c) -> Choice* { auto* b = id == unit ? new Choice (ui, ui.proc.fxId (unit, c)) : new Choice (ui, ui.proc.fxId (unit, c), t.controls[(size_t) c].items); controls.add (b); addAndMakeVisible (b); b->setTooltip (helpFor (juce::String (t.prefix) + t.controls[(size_t) c].id)); return b; };
+    if (id == fxDist)
     {
-        if (juce::String (name).isEmpty()) controls.add (new Choice (u, param (suffix)));
-        else controls.add (new Toggle (u, param (suffix), name));
-        addAndMakeVisible (controls.getLast());
+        const auto& info = distInfo (dist);
+        controls.add (distMenu = new MenuBox (ui)); addAndMakeVisible (distMenu);
+        const char* groups[] = { "Clipping", "Analog", "Shaping", "Rectify", "Digital", "Heavy" };
+        for (int g = 0; g < 6; ++g)
+        {
+            if (g == 3) distMenu->getRootMenu()->addColumnBreak();
+            distMenu->addSectionHeading (groups[g]);
+            for (int k = 0; k < kNumDist; ++k) if (juce::String (distInfo (k).group) == groups[g]) distMenu->addItem (distInfo (k).name, k + 1);
+        }
+        distMenu->setSelectedId (dist + 1, juce::dontSendNotification);
+        distMenu->setTooltip (info.help); distMenu->setTitle ("Distortion type");
+        distMenu->onChange = [this] { if (const int k = distMenu->getSelectedId() - 1; k >= 0 && k != (int) val ("type")) ui.proc.setDistortionType (unit, k); };
+        if (dist != dtCrush && dist != dtRate) menu (Distortion::os);
+        knob (Distortion::drive, "Drive");
+        for (int i = 0; i < 3; ++i) if (info.extra[i] != nullptr) knob (Distortion::x1 + i, info.extra[i]);
+        if (info.bias) knob (Distortion::bias, "Bias");
+        if (info.threshold) knob (Distortion::thr, "Threshold");
+        knob (Distortion::tone, "Tone"); knob (Distortion::out, "Output"); knob (Distortion::mix, "Mix");
     }
-    for (const auto& [suffix, name] : fxSpec (id).knobs) addAndMakeVisible (knobs.add (new Knob (u, param (suffix), name)));
+    else
+    {
+        static const std::map<int, std::vector<const char*>> order { { fxEq, { "lg", "mg", "hg", "mix", "lf", "mf", "hf", "mq" } }, { fxFilter, { "freq", "res", "mix" } }, { fxDelay, { "time", "fb", "tone", "mix" } }, { fxComp, { "thr", "ratio", "gain", "mix", "att", "rel" } } };
+        if (id == fxDelay) division = menu (t.find ("div")); else if (id == fxFilter) menu (t.find ("type"));
+        if (id == fxDelay) for (auto* s : { "sync", "pp" }) { auto* b = new Toggle (ui, ui.proc.fxId (unit, t.find (s)), t.controls[(size_t) t.find (s)].label); b->setTooltip (helpFor (juce::String (t.prefix) + s)); controls.add (b); addAndMakeVisible (b); }
+        if (const auto o = order.find (id); o != order.end()) for (auto* s : o->second) { auto* k = knob (t.find (s), t.controls[(size_t) t.find (s)].label); if (id == fxDelay && time == nullptr) time = k; }
+        else for (int c = 0; c < (int) t.controls.size(); ++c) knob (c, t.controls[(size_t) c].label);
+    }
+    if (getWidth() > 0) resized();
+    repaint();
 }
 
 void FxCard::resized()
 {
     backdrop.invalidate();
     presets.setBounds (getWidth() - 62, 3, 58, 16);
-    on.setBounds (30, 3, 104, 16);
+    on.setBounds (29, 3, 18, 16); effect.setBounds (id == fxEmpty ? 30 : 48, 3, id == fxEmpty ? 150 : 132, 16);
     auto r = getLocalBounds().withTrimmedTop (23).reduced (6, 0).withTrimmedBottom (6);
     const bool compact = knobs.size() <= 4;                               // one row of knobs leaves room for a taller graph
-    graph = r.removeFromTop (compact ? (controls.isEmpty() ? 176 : 150) : 128);
+    graph = r.removeFromTop (id == fxEmpty ? r.getHeight() : compact ? (controls.isEmpty() ? 176 : 150) : controls.isEmpty() ? 128 : 106);
     r.removeFromTop (6);
     if (! controls.isEmpty())
     {
         auto row = r.removeFromTop (20);
         if (controls.size() == 1) controls[0]->setBounds (row.withWidth (110));
+        else if (controls.size() == 2) { controls[1]->setBounds (row.removeFromRight (52)); controls[0]->setBounds (row.withTrimmedRight (4).withWidth (124)); }
         else { controls[0]->setBounds (row.removeFromLeft (64)); row.removeFromLeft (4); controls[1]->setBounds (row.removeFromLeft (58)); controls[2]->setBounds (row); }
         r.removeFromTop (6);
     }
     deck = r;
-    const int n = knobs.size(), perRow = n <= 4 ? n : 4, rows = (n + perRow - 1) / perRow;
+    const int n = knobs.size(); if (n == 0) return;
+    const int perRow = n <= 4 ? n : 4, rows = (n + perRow - 1) / perRow;
     const int w = r.getWidth() / perRow, h = r.getHeight() / rows, size = juce::jmin (w - 4, h - 16, rows == 1 ? 58 : 48);
     for (int i = 0; i < n; ++i)
     {
@@ -69,28 +94,33 @@ void FxCard::paint (juce::Graphics& g)
     backdrop.draw (g, *this, [this] (juce::Graphics& b)
     {
         window (b, getLocalBounds().toFloat().reduced (1), {}, 20, 134);
+        titleSlot (b, { 27, 4, 155, 15 });
         titleSlot (b, { (float) getWidth() - 65, 4, 61, 15 });
-        well (b, deck.toFloat().expanded (2, 1));
+        if (id != fxEmpty) well (b, deck.toFloat().expanded (2, 1));
     });
-    drawText (g, juce::String (position + 1).paddedLeft ('0', 2), { 13, 3, 16, 16 }, 10, val ("on") > 0.5f ? titleValue : titleOff, juce::Justification::centredLeft, true);
+    drawText (g, juce::String (position + 1).paddedLeft ('0', 2), { 13, 3, 16, 16 }, 10, lit() ? titleValue : titleOff, juce::Justification::centredLeft, true);
     g.setOpacity (1);
     paintGraph (g, graph.toFloat());
-    if (const float lamp = lights.aim (0, val ("on") > 0.5f ? 1.0f : 0.0f, motion::kLampOn * 2, motion::kLampOff); lamp < 1) { g.setColour (veil.withMultipliedAlpha (1 - lamp)); g.fillRect (graph.toFloat().reduced (2)); }
+    if (id == fxEmpty) return;
+    if (const float lamp = lights.aim (0, lit() ? 1.0f : 0.0f, motion::kLampOn * 2, motion::kLampOff); lamp < 1) { g.setColour (veil.withMultipliedAlpha (1 - lamp)); g.fillRect (graph.toFloat().reduced (2)); }
 }
 
 void FxCard::tick()
 {
-    std::vector<float> now { val ("on") };
-    for (auto* k : knobs) now.push_back (ui.proc.value (k->id));
-    for (const auto& e : fxSpec (id).extras) now.push_back (val (e.first));
-    const bool moving = val ("on") > 0.5f && (id == fxChorus || id == fxFlanger || id == fxPhaser || (id == fxComp && ui.proc.activeVoices() > 0));
+    if (const int now = ui.proc.fxIn (unit); now != id || (now == fxDist && (int) val ("type") != dist)) rebuild();
+    if (id == fxEmpty) return;
+    std::vector<float> now { lit() ? 1.0f : 0.0f };
+    for (int c = 0; c < (int) fxType (id).controls.size(); ++c) now.push_back (ui.proc.fxValue (unit, c));
+    if (id == fxDelay) now.push_back ((float) ui.proc.hostBpm());
+    const bool moving = lit() && (id == fxChorus || id == fxFlanger || id == fxPhaser || (id == fxComp && ui.proc.activeVoices() > 0));
     if (moving) phase += (id == fxComp ? 0.0f : val ("rate")) / 30.0f;
     if (now == last && ! moving) return;
     last = now;
     repaint (graph);
+    if (knobs.isEmpty()) return;
     const float a = now[0] > 0.5f ? 1.0f : 0.55f;
     if (std::abs (knobs.getLast()->getAlpha() - a) > 0.01f) { for (auto* k : knobs) motion::fade (*k, a); for (auto* c : controls) motion::fade (*c, a); }
-    if (id == fxDelay) { const bool s = val ("sync") > 0.5f; controls[0]->setEnabled (s); motion::fade (*controls[0], s ? a : 0.35f); motion::fade (*knobs[0], s ? 0.35f : a); }
+    if (id == fxDelay) { const bool s = val ("sync") > 0.5f; division->setEnabled (s); motion::fade (*division, s ? a : 0.35f); motion::fade (*time, s ? 0.35f : a); }
 }
 
 static float xForHz (juce::Rectangle<float> r, float hz) { return r.getX() + r.getWidth() * std::log (hz / 20) / std::log (1000.0f); }
@@ -108,7 +138,7 @@ juce::Array<juce::Point<float>> FxCard::handles() const
 void FxCard::moveHandle (int i, juce::Point<float> p)
 {
     const auto r = graph.toFloat().reduced (4);
-    auto set = [this] (const char* s, float v) { auto* q = ui.proc.apvts.getParameter (param (s)); q->setValueNotifyingHost (q->convertTo0to1 (v)); };
+    auto set = [this] (const char* s, float v) { const int c = fxType (id).find (s); const auto& q = fxType (id).controls[(size_t) c]; ui.proc.setFxValue (unit, c, juce::jlimit (q.min, q.max, v)); };
     if (id == fxFilter) { set ("freq", hzForX (r, p.x)); set ("res", (0.62f - (p.y - r.getY()) / r.getHeight()) * 2); return; }
     static const char* f[] = { "lf", "mf", "hf" }; static const char* gain[] = { "lg", "mg", "hg" };
     set (f[i], hzForX (r, p.x)); set (gain[i], (r.getCentreY() - p.y) * 40.0f / r.getHeight());
@@ -120,7 +150,13 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
     const juce::Graphics::ScopedSaveState state (g);
     g.reduceClipRegion (full.reduced (1.5f).toNearestInt());
     const auto r = full.reduced (4);
-    const bool lit = val ("on") > 0.5f;
+    if (id == fxEmpty)
+    {
+        drawText (g, "Empty", full.withTrimmedBottom (24), 20, mute, juce::Justification::centred, true);
+        drawText (g, "Choose an effect above.", full.withTrimmedTop (24), 10, faint, juce::Justification::centred);
+        glass (g, full); return;
+    }
+    const bool lit = this->lit();
     const auto line = lit ? ice : ice.withAlpha (0.55f);
     auto plot = [&] (auto fn, juce::Colour c, bool fill)                 // fn: 0..1 across -> 0..1 up
     {
@@ -142,9 +178,17 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
     switch (id)
     {
         case fxDist:
-            plot ([] (float t) { return t; }, ice.withAlpha (0.2f), false);
-            plot ([&] (float t) { return 0.5f + 0.4f * FxChain::shape ((int) val ("type"), val ("drive"), t * 2 - 1); }, line, false);
+        {
+            float c[kFxControls]; for (int k = 0; k < (int) fxType (fxDist).controls.size(); ++k) c[k] = ui.proc.fxValue (unit, k);
+            const int type = (int) c[Distortion::type_]; const float out = 0.4f;
+            if (type != dtRate) plot ([] (float t) { return t; }, ice.withAlpha (0.2f), false);
+            else plot ([] (float t) { return 0.5f + 0.32f * std::sin (juce::MathConstants<float>::twoPi * t * 1.5f); }, ice.withAlpha (0.25f), false);
+            float top = 1; for (int k = 0; k <= 40; ++k) for (int part = 0; part < (type == dtMultiband ? 3 : 1); ++part) top = juce::jmax (top, std::abs (Distortion::curve (type, c, (float) k / 20 - 1, part)));
+            if (type == dtMultiband) { plot ([&] (float t) { return 0.5f + out * Distortion::curve (type, c, t * 2 - 1, 0) / top; }, violet.withMultipliedAlpha (lit ? 1.0f : 0.5f), false); plot ([&] (float t) { return 0.5f + out * Distortion::curve (type, c, t * 2 - 1, 2) / top; }, volt.withMultipliedAlpha (lit ? 1.0f : 0.5f), false); }
+            plot ([&] (float t) { return 0.5f + out * Distortion::curve (type, c, t * 2 - 1, 1) / top; }, line, false);
+            if (type == dtMultiband) { float x = r.getX(); for (const auto& [name, col] : { std::pair ("Low", violet), std::pair ("Mid", ice), std::pair ("High", volt) }) { drawText (g, name, { x, r.getBottom() - 12, 30, 12 }, 10, col, juce::Justification::centredLeft); x += 30; } }
             break;
+        }
         case fxEq:
         {
             Biquad b[3]; const float sr = 48000;
@@ -203,7 +247,7 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
             const float thr = val ("thr"), slope = 1 / val ("ratio");
             plot ([] (float t) { return t; }, ice.withAlpha (0.2f), false);
             plot ([&] (float t) { const float in = -54 + 60 * t, out = in < thr ? in : thr + (in - thr) * slope; return (out + 54) / 60; }, line, false);
-            const float gr = juce::jlimit (0.0f, 1.0f, ui.proc.gainReduction() / 24.0f);
+            const float gr = juce::jlimit (0.0f, 1.0f, ui.proc.gainReduction (unit) / 24.0f);
             g.setColour (gutter); g.fillRect (r.getRight() - 9, r.getY(), 7.0f, r.getHeight());
             g.setColour (volt); g.fillRect (r.getRight() - 9, r.getY(), 7.0f, r.getHeight() * gr);
             break;
@@ -226,6 +270,7 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
         const juce::Rectangle<float> box (std::round (h.x) - 5, std::round (h.y) - 5, 10, 10);
         g.setColour (hot.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white); g.fillRect (box); g.setColour (++i == grabbed ? hot : ice); g.drawRect (box.reduced (1), 2.0f);
     }
+    drawText (g, unitName (unit), r, 10, faint, juce::Justification::topLeft, true);
     glass (g, full);
 }
 
@@ -258,14 +303,27 @@ void FxCard::mouseUp (const juce::MouseEvent&)
 
 void FxCard::showPresets()
 {
-    const juce::String unit = fxSpec (id).prefix;
+    static struct { int id = -1; std::array<float, kFxControls> values {}; } copied;         // shared by all windows
     juce::PopupMenu m;
-    m.addSectionHeader (juce::String (fxSpec (id).name) + " presets");
-    for (const auto& p : ui.bank.list (Kind::FxUnit, unit))
-        m.addItem (p.name + (p.isFactory() ? "" : "  (user)"), [this, p, unit] { ui.bank.load (Kind::FxUnit, p, unit); ui.proc.setValue (unit + "on", 1); });
-    m.addSeparator();
-    m.addItem ("Reset to default", [this, unit] { ui.proc.initialise (Kind::FxUnit, unit); });
-    m.addItem ("Save, rename or delete", [this, unit] { ui.openBrowser (Kind::FxUnit, unit); });
+    if (id != fxEmpty)
+    {
+        const auto where = ui.proc.fxPresetUnit (unit);
+        m.addSectionHeader (juce::String (fxType (id).name) + " presets");
+        for (const auto& p : ui.bank.list (Kind::FxUnit, where))
+            m.addItem (p.name + (p.isFactory() ? "" : "  (user)"), [this, p, where] { ui.bank.load (Kind::FxUnit, p, where); ui.proc.setValue (ui.proc.fxOnId (unit), 1); });
+        m.addSeparator();
+        m.addItem ("Reset to default", [this, where] { ui.proc.initialise (Kind::FxUnit, where); });
+        m.addItem ("Save, rename or delete", [this, where] { ui.openBrowser (Kind::FxUnit, where); });
+        m.addSeparator();
+        m.addItem ("Copy this effect", [this] { copied.id = id; for (int c = 0; c < (int) fxType (id).controls.size(); ++c) copied.values[(size_t) c] = ui.proc.fxValue (unit, c); });
+    }
+    m.addItem (copied.id < 0 ? juce::String ("Paste effect") : "Paste " + juce::String (fxType (copied.id).name), copied.id >= 0, false, [this]
+    {
+        ui.proc.beginEdit(); ui.proc.setFx (unit, copied.id);
+        for (int c = 0; c < (int) fxType (copied.id).controls.size(); ++c) ui.proc.setFxValue (unit, c, copied.values[(size_t) c]);
+        ui.proc.setValue (ui.proc.fxOnId (unit), 1); rebuild();
+    });
+    if (id != fxEmpty) m.addItem ("Clear this unit", [this] { ui.proc.setFx (unit, fxEmpty); tick(); });
     m.setLookAndFeel (&getLookAndFeel());
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presets));
 }
@@ -275,11 +333,11 @@ FxPage::FxPage (Ui& u)
     : Ticking (u), ui (u),
       presets ("Chain presets", "Save and load the whole effects chain, including its order.", [this] { ui.openBrowser (Kind::FxChainKind, {}); }),
       randomise ("Randomise", "Switch on a random set of effects with new settings.", [this] { ui.proc.randomise (Kind::FxChainKind); }),
-      reset ("Reset", "Switch every effect off and restore the default order.", [this] { ui.proc.initialise (Kind::FxChainKind); }),
+      reset ("Reset", "Put the original ten effects back in their original order, all switched off.", [this] { ui.proc.initialise (Kind::FxChainKind); }),
       bypass ("Switch all off", "Keep the settings but switch every effect off.", [this]
       {
           ui.proc.beginEdit();
-          for (int i = 0; i < kNumFx; ++i) ui.proc.setValue (juce::String (fxSpec (i).prefix) + "on", 0);
+          for (int i = 0; i < kNumFx; ++i) if (ui.proc.fxIn (i) != fxEmpty) ui.proc.setValue (ui.proc.fxOnId (i), 0);
       }),
       order (u.proc.getFxOrder())
 {
@@ -294,7 +352,7 @@ FxPage::FxPage (Ui& u)
             int best = 0; float d = 1.0e9f;
             for (int k = 0; k < kNumFx; ++k) if (const float q = cell (k).getCentre().toFloat().getDistanceFrom (card.getBounds().getCentre().toFloat()); q < d) { d = q; best = k; }
             auto next = order;
-            const auto from = std::find (next.begin(), next.end(), card.id) - next.begin();
+            const auto from = std::find (next.begin(), next.end(), card.unit) - next.begin();
             if (from != best)
             {
                 if (from < best) std::rotate (next.begin() + from, next.begin() + from + 1, next.begin() + best + 1);
@@ -337,7 +395,7 @@ void FxPage::paint (juce::Graphics& g)
         const juce::Rectangle<float> pane (386, 7, 846, 25);
         drawPane (b, Pane::fxBar, pane);
         bevel (b, pane, false);
-        drawText (b, "Signal runs in number order. Drag a window by its title bar to move it.", pane.reduced (10, 0), 10, chrome, juce::Justification::centredRight, true);
+        drawText (b, "Any effect fits in any unit. Signal runs in number order. Drag a window by its title bar to move it.", pane.reduced (10, 0), 10, chrome, juce::Justification::centredRight, true);
         for (int i = 0; i < kNumFx; ++i)
         {
             const auto r = cell (i).toFloat().reduced (1);

@@ -108,7 +108,13 @@ void Browser::selectedRowsChanged (int)
     rename.setEnabled (s != nullptr && ! s->isFactory()); remove.setEnabled (s != nullptr && ! s->isFactory());
     pattern.setVisible (kind == Kind::Patch && s != nullptr && ui.bank.hasPattern (*s));
     if (s == nullptr || loading) return;
-    ui.bank.load (kind, *s, unit);
+    if (kind == Kind::Patch && ui.replacing) { ui.replacing ([safe = juce::Component::SafePointer<Browser> (this)] { if (safe != nullptr) safe->take(); }); return; }
+    take();
+}
+void Browser::take()
+{
+    const auto* s = selected(); if (s == nullptr) return;
+    ui.bank.load (kind, *s, unit); if (kind == Kind::Core) ui.proc.setValue ("core_on", 1);
     name.setText (s->name, false); categoryBox.setText (s->category, false); tags.setText (s->tags.joinIntoString (", "), false);
     status = {}; repaint();
 }

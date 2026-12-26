@@ -27,6 +27,7 @@ private:
     void filter();
     void say (const juce::Result&, const juce::String& success);
     const PresetInfo* selected() const;
+    void take();                                          // loads what is selected
     int getNumRows() override { return (int) shown.size(); }
     void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
     void listBoxItemClicked (int, const juce::MouseEvent&) override;

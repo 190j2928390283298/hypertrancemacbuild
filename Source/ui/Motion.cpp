@@ -200,6 +200,7 @@ void Menus::componentVisibilityChanged (juce::Component& c)
     if (c.isVisible()) return;
     for (auto& w : windows) if (w.component == &c && w.effect != nullptr) { c.setComponentEffect (nullptr); w.effect.reset(); }
     if (stage == nullptr || ! stage->isShowing() || reduced()) return;
+    if (! stage->getLocalBounds().contains (stage->getLocalArea (&c, c.getLocalBounds()).getCentre())) return;        // a menu of the settings window
     auto g = std::make_unique<Ghost>();
     g->image = c.createComponentSnapshot (c.getLocalBounds(), false, juce::jmax (1.0f, juce::Component::getApproximateScaleFactorForComponent (stage)));
     stage->addAndMakeVisible (*g); g->setBounds (stage->getLocalArea (&c, c.getLocalBounds())); g->toFront (false);

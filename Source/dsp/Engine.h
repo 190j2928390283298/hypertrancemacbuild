@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include "../Params.h"
+#include "../Prefs.h"
 #include "Primitives.h"
 #include "Wavetable.h"
 
@@ -15,7 +16,8 @@ constexpr int kStepModCC = 119;   // internal message that carries the sequencer
 struct Voice
 {
     bool active = false, gate = false, sustained = false;
-    int note = 60;
+    int note = 60, channel = 1;
+    float slide = 1, noiseRight = 0;      // slide: stretches the glide time; see glide_type
     float vel = 1, pitch = 60, random = 0;
     juce::uint64 age = 0;
     Envelope env[3];
@@ -30,7 +32,12 @@ struct Voice
 class Engine
 {
 public:
+    explicit Engine (const Prefs& p) : prefs (p) {}
     void setSampleRate (double newRate) { sr = (float) newRate; }
+    void silence()                      { allOff (true); }
+    void letGo()                        { allOff (false); }
+    float soundingPitch() const         { return sounding; }        // of the newest note, with glide, bend and vibrato; stays after the note ends
+    std::array<std::atomic<float>, 128> tuning {};                  // semitones added to each key: concert pitch and scale
     void reset();
     void handleMidi (const juce::MidiMessage&, const Patch&);
     void fitVoices (const Patch&);        // after a change of patch: held notes beyond the new voice limit stop, newest first to stay
@@ -43,7 +50,13 @@ public:
     float pitchBend() const        { return bendForUi.load (std::memory_order_relaxed); }        // -1..1
 
 private:
-    float sr = 44100;
+    const Prefs& prefs;
+    float sr = 44100, sounding = 60;
+    std::array<float, 17> chanBend {}, chanPress {}, chanSlide {};      // MPE: by MIDI channel
+    double vibrato = 0;
+    float tuned (float pitch) const;
+    int preferred (const Patch&) const;                             // of the keys held in mono, the one that sounds
+    int limitFor (const Patch&) const;
     std::array<Voice, kMaxVoices> voices;
     std::array<int, 128> held {};
     int numHeld = 0, lastNote = -1;
@@ -57,8 +70,8 @@ private:
     std::atomic<float> bendForUi { 0 };
     juce::Random rng { 0x5eed };
 
-    void noteOn (int note, float vel, const Patch&);
-    void noteOff (int note, const Patch&);
+    void noteOn (int note, float vel, const Patch&, int channel);
+    void noteOff (int note, const Patch&, int channel);
     void startVoice (Voice&, int note, float vel, float fromPitch, const Patch&);
     void release (Voice&);
     void allOff (bool kill);

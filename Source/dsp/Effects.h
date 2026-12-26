@@ -1,20 +1,20 @@
-// Ten reorderable effects. Each unit processes a short stereo chunk in place;
-// the chain handles ordering, bypass cross-fades and wet/dry.
+// The effects rack: ten units in any order, each holding any effect. Every effect is a class of its own that
+// processes a short stereo chunk in place, with its own state, so two of a kind never affect each other.
+//
+// Changing what a unit holds: the new effect is built on the calling (never the audio) thread and handed over. The
+// audio thread fades the old one out, swaps, fades the new one in, and hands the old one back to be deleted.
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 #include <array>
 #include <atomic>
+#include <memory>
 #include <vector>
 #include "../Params.h"
 #include "Primitives.h"
 
 namespace ht
 {
-enum FxId { fxDist, fxEq, fxFilter, fxChorus, fxFlanger, fxPhaser, fxDelay, fxReverb, fxComp, fxWiden };
 constexpr int kFxChunk = 32;
-
-using FxOrder = std::array<int, kNumFx>;
-constexpr FxOrder kDefaultFxOrder { fxDist, fxComp, fxEq, fxFilter, fxPhaser, fxFlanger, fxChorus, fxWiden, fxDelay, fxReverb };
 
 // Linear-phase 2:1 decimator (63-tap half-band), stereo.
 class HalfBand
@@ -61,52 +61,75 @@ struct DelayLine
     }
 };
 
+class FxUnit
+{
+public:
+    explicit FxUnit (int fxId) : type (fxId) {}
+    virtual ~FxUnit() = default;
+    virtual void prepare (float sampleRate) = 0;           // allocates; not on the audio thread
+    virtual void reset() = 0;
+    virtual void process (float* l, float* r, int n, const float* c, double bpm, int maxOver) = 0;      // c: control values in real units, see FxSpec.h
+    virtual float gainReduction() const { return 0; }
+    const int type;
+    static std::unique_ptr<FxUnit> make (int fxId, float sampleRate);
+};
+
+// All seventeen distortion types. A change of type or oversampling cross-fades between two lanes.
+class Distortion : public FxUnit
+{
+public:
+    Distortion();
+    void prepare (float) override;
+    void reset() override;
+    void process (float*, float*, int, const float* c, double, int maxOver) override;
+    static float shape (int type, float drive, float x) noexcept;                       // the first four types
+    static float curve (int type, const float* c, float x, int part = 0) noexcept;      // for drawing: the static curve. part: band of the multiband type
+    enum Control { type_, drive, tone, mix, bias, thr, out, os, x1, x2, x3 };
+private:
+    struct Channel { float tone = 0, hold = 0, dc = 0, env = 0, v = 0, lp1 = 0, lp2 = 0, lp3 = 0, lp4 = 0, hp = 0, stage = 0; };
+    struct Lane
+    {
+        std::array<std::unique_ptr<juce::dsp::Oversampling<float>>, 3> over;            // 2x, 4x, 8x
+        Channel ch[2]; float phase = 0, step = 1; juce::uint32 noise = 0x9e3779b9u;
+        int type = 0, factor = 2; float own[3] = {};        // the character controls it last used, kept while it fades out
+        void reset();
+        float random() noexcept { noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5; return (float) noise / 2147483648.0f - 1.0f; }
+    };
+    Lane lanes[2]; int now = 0; float fade = 1, sr = 44100; bool fresh = true;
+    static void run (Lane&, float* l, float* r, int n, const float* c, float sr);
+    static void render (Lane&, int channel, float* d, int n, const float* c, float rate);
+    static float levelMatch (int type, float drive);
+};
+
 class FxChain
 {
 public:
-    FxChain();
-    void prepare (double sampleRate);
+    void prepare (double sampleRate);                      // not on the audio thread, and not while it runs
     void reset();
-    // n must not exceed kFxChunk. mods is indexed by Dest.
-    void process (float* l, float* r, int n, const Patch&, const float* mods, double bpm, const FxOrder& order);
+    // n must not exceed kFxChunk. mods is indexed by Dest. glide: how far smoothed values move this time, 0..1
+    void process (float* l, float* r, int n, const Patch&, const float* mods, double bpm, const FxOrder& order, float glide);
 
-    std::atomic<float> gainReductionDb { 0 };
-
-    static float shape (int type, float drive, float x) noexcept;      // also used to draw the curve
+    void install (int unit, int fxId);                     // message thread: puts an effect in a unit, if it is not there already
+    void clean();                                          // message thread: deletes effects that have been swapped out
+    float gainReduction (int unit) const { return reduction[(size_t) unit].load (std::memory_order_relaxed); }
+    std::atomic<int> maxOversampling { 3 };                // 0..3: no effect goes above 1x, 2x, 4x, 8x
 
 private:
-    using Fn = void (FxChain::*) (float*, float*, int);
+    struct Slot
+    {
+        std::unique_ptr<FxUnit> unit, incoming;            // incoming is guarded by the lock
+        bool waiting = false;
+        int installed = -1;                                // message thread: what was asked for last
+        float active = 0, feed = -1;                       // feed: how far its input has been faded in. -1: not started
+        std::array<float, kFxControls> raw {}, value {};
+    };
     float sr = 44100;
-    const Patch* p = nullptr;
-    const float* m = nullptr;
-    double tempo = 140;
-
-    std::array<float, kNumFx> active {};
+    std::array<Slot, kNumFx> slots;
+    std::vector<std::unique_ptr<FxUnit>> retired;          // guarded by the lock; its capacity is reserved, so the audio thread never allocates
+    juce::SpinLock lock;
+    std::array<std::atomic<float>, kNumFx> reduction {};
     FxOrder current = kDefaultFxOrder;
     float swapGain = 1;
-
-    juce::dsp::Oversampling<float> over { 2, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, false };
-    float distTone[2] = {}, crushHold[2] = {}, crushPhase = 0;
-    Biquad eq[3];
-    float eqKey[7] = {};
-    Filter filter;
-    DelayLine chorusLine[2], flangeLine[2], delayLine[2], haasLine;
-    float choPhase = 0, flaPhase = 0, phaPhase = 0, flaFb[2] = {}, phaFb[2] = {}, phaZ[2][6] = {};
-    float delayTime = 0, delayLp[2] = {}, delayHp[2] = {};
-    std::array<DelayLine, 8> fdn, diffuse;
-    float fdnLp[8] = {}, revHp[2] = {}, revPhase = 0;
-    float compEnv = 0;
-
-    void resetUnit (int);
-    void distortion (float*, float*, int);
-    void equaliser (float*, float*, int);
-    void filterUnit (float*, float*, int);
-    void chorus (float*, float*, int);
-    void flanger (float*, float*, int);
-    void phaser (float*, float*, int);
-    void delay (float*, float*, int);
-    void reverb (float*, float*, int);
-    void compressor (float*, float*, int);
-    void widener (float*, float*, int);
+    void readControls (int unit, const Patch&, const float* mods, float glide);
 };
 } // namespace ht

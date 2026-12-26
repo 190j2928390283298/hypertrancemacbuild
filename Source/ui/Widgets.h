@@ -16,6 +16,7 @@ struct Ui : private juce::Timer
     std::function<void (Kind, juce::String unit)> openBrowser;
     std::function<void (int osc)> openTableEditor;
     std::function<void (int dest)> openMatrix;           // shows what is patched to a destination
+    std::function<void (std::function<void()>)> replacing;        // runs it, after asking if there are unsaved changes and the person wants to be asked
     std::function<void()> typingDone;                    // a text box has closed: the keyboard goes back to where it was
     std::function<void (bool)> playFromKeyboard;         // switches notes from the computer keyboard on or off
     bool keysOn = false, keysLive = false;               // is that switched on, and is this window getting the keys right now?
@@ -39,6 +40,7 @@ struct ModTarget
     int dests[2] = { dOff, dOff };
     float octaves = 0;                                   // 0: additive on the 0..1 travel
     static ModTarget forParam (const juce::String& id);
+    static ModTarget forFx (int unit, int fxId, int control);        // the unit's own target first, then the one for every effect of that kind
     bool valid() const { return dests[0] != dOff; }
 };
 
@@ -54,8 +56,12 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override  { repaint(); }
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     const juce::String id;
     bool isDepth = false;                                // shows a modulation depth, in the modulation colour
+    void beFx (int unit, int control);                   // this knob is a control of an effects unit: gives it the right target, text, default and help
+    std::function<juce::String()> readout;               // instead of the parameter's own text
     bool showValueAlways = false, labelPlate = false;             // labelPlate: caption on a black tag, for busy backgrounds
 private:
     Ui& ui;
@@ -63,6 +69,9 @@ private:
     juce::String caption;
     Style style;
     ModTarget target;
+    const FxControl* general = nullptr;                  // set when the parameter is a general 0..1 control with this meaning
+    juce::String valueText() const { return readout ? readout() : param.getCurrentValueAsText(); }
+    bool showsValue() const;
     float depth = 0, live = 0;
     bool learning = false;
     std::unique_ptr<juce::TextEditor> entry;
@@ -77,25 +86,37 @@ private:
     void paintBar (juce::Graphics&, juce::Rectangle<float>);
 };
 
-class Choice : public juce::ComboBox
+// A list box that never keeps the computer keyboard after a click.
+class MenuBox : public juce::ComboBox
 {
 public:
-    Choice (Ui&, const juce::String& id);
+    explicit MenuBox (Ui& u) : ui (u) { setMouseClickGrabsKeyboardFocus (false); }
     void showPopup() override                    { menuOpened = ! hasKeyboardFocus (true); ComboBox::showPopup(); }
     void focusGained (FocusChangeType) override;
     void mouseEnter (const juce::MouseEvent& e) override { ComboBox::mouseEnter (e); repaint(); }
     void mouseExit (const juce::MouseEvent& e) override  { ComboBox::mouseExit (e); repaint(); }
+protected:
+    Ui& ui;
 private:
-    Ui& ui; bool menuOpened = false;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
+    bool menuOpened = false;
+};
+class Choice : public MenuBox
+{
+public:
+    Choice (Ui&, const juce::String& id);
+    Choice (Ui&, const juce::String& generalId, const juce::StringArray& items);      // on a general 0..1 control
+private:
+    void attach (juce::RangedAudioParameter&, float steps);
+    std::unique_ptr<juce::ParameterAttachment> attachment;
 };
 
 class Toggle : public juce::ToggleButton
 {
 public:
     Toggle (Ui&, const juce::String& id, const juce::String& text);
+    void attach (Ui&, const juce::String& id);            // to another parameter
 private:
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> attachment;
+    std::unique_ptr<juce::ButtonParameterAttachment> attachment;
 };
 
 // A choice parameter as a row of lit buttons, optionally drawn as LFO shapes.

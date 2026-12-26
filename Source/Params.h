@@ -3,16 +3,16 @@
 // the plugin or the UI. forEachParam() pairs each field with its ID and range.
 #pragma once
 #include <juce_core/juce_core.h>
+#include "FxSpec.h"
 
 namespace ht
 {
 constexpr int kNumMatrix = 16;          // modulation routes; the first kFirstRoutes existed in version 1
 constexpr int kFirstRoutes = 10;
-constexpr int kNumFx = 10;
 
 struct Patch
 {
-    struct Osc { float on, table, pos, level, pan, oct, semi, fine, phase, rand, uni, detune, spread, blend; } osc[2];
+    struct Osc { float on, table, pos, level, pan, oct, semi, fine, phase, rand, uni, detune, spread, blend, track; } osc[2];
     float sync, fm, ring, subLevel, subOct, subWave, noiseLevel, noiseColour, analog;
     struct Filt { float on, type, cutoff, res, drive, env, key; } filt[2];
     float routing;
@@ -24,14 +24,11 @@ struct Patch
     struct Slot { float src, via, dst, amt, pol; } mat[kNumMatrix];
     float volume, voiceMode, polyphony, glide, bend, quality;
 
-    struct { float on, type, drive, tone, mix; } dist;
-    struct { float on, lowGain, lowFreq, midGain, midFreq, midQ, highGain, highFreq, mix; } eq;
-    struct { float on, type, freq, res, mix; } filterFx;
-    struct ModFx { float on, rate, depth, fb, mix; } chorus, flanger, phaser;
-    struct { float on, sync, time, div, fb, tone, pingpong, mix; } delay;
-    struct { float on, size, decay, damp, mix; } reverb;
-    struct { float on, thresh, ratio, attack, release, makeup, mix; } comp;
-    struct { float on, width, haas, mix; } widen;
+    float homeOn[kNumFx], home[kNumFx][kFxControls];                    // the effects each unit started with, in real units
+    struct Unit { float type, on, c[kFxControls]; } unit[kNumFx];        // type: 0 empty, 1 + FxId. on and c (0..1) belong to any other effect in the unit
+
+    struct { float on, x, y, amount, mix, tune, track, feedback, drive, body, tone, spread, motion, rate, sync, div, orbit, out, place; } core;
+    struct { float steal, alloc, priority, uniCurve, uniStereo, glideMode, glideType, noiseWidth; } voicing;
 
     struct { float mode, rate, steps, swing, dir, octaves, transpose, key, scale, latch, gate; } seq;
 };
@@ -42,7 +39,6 @@ namespace choices
     constexpr int kUserTable = 11;
     inline juce::StringArray filters()  { return { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Ladder 24" }; }
     inline juce::StringArray lfoShapes(){ return { "Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Drift" }; }
-    inline juce::StringArray divisions(){ return { "4/1", "2/1", "1/1", "1/2", "1/4", "1/8", "1/8T", "1/8D", "1/16", "1/16T", "1/32" }; }
     inline double divisionBeats (int i)
     {
         static const double b[] = { 16, 8, 4, 2, 1, 0.5, 1.0 / 3, 0.75, 0.25, 1.0 / 6, 0.125 };
@@ -55,10 +51,13 @@ namespace choices
     }
     inline juce::StringArray dests()
     {
-        return { "Off", "Pitch all", "Pitch 1", "Pitch 2", "Wave 1", "Wave 2", "Level 1", "Level 2", "Pan 1", "Pan 2",
+        juce::StringArray d { "Off", "Pitch all", "Pitch 1", "Pitch 2", "Wave 1", "Wave 2", "Level 1", "Level 2", "Pan 1", "Pan 2",
                  "Detune all", "Detune 1", "Detune 2", "FM", "Ring", "Sub level", "Noise", "Cutoff 1", "Cutoff 2",
                  "Cutoff 1+2", "Res 1", "Res 2", "Drive 1", "Amp", "Pan", "LFO 1 rate", "LFO 2 rate",
                  "Dist drive", "FX cutoff", "Delay mix", "Reverb mix", "Width" };
+        for (const char* what : { " main", " mix" }) for (int i = 0; i < kNumFx; ++i) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + i)) + what);
+        d.addArray ({ "Core X", "Core Y", "Core amount", "Core tune" });
+        return d;
     }
 }
 
@@ -74,7 +73,8 @@ inline float applyPolarity (float value, int source, int polarity)
 
 enum Dest { dOff, dPitch, dPitch1, dPitch2, dPos1, dPos2, dLvl1, dLvl2, dPan1, dPan2, dDetune, dDetune1, dDetune2,
             dFm, dRing, dSub, dNoise, dCut1, dCut2, dCut12, dRes1, dRes2, dDrive1, dAmp, dPan, dLfo1, dLfo2,
-            dDist, dFxCut, dDelayMix, dRevMix, dWidth, kNumDests };
+            dDist, dFxCut, dDelayMix, dRevMix, dWidth,        // these five move every effect of their kind
+            dFxMain, dFxMix = dFxMain + 10, dCoreX = dFxMix + 10, dCoreY, dCoreAmt, dCoreTune, kNumDests };      // dFxMain + 0 is unit A
 
 struct ParamDef
 {
@@ -193,67 +193,20 @@ void forEachParam (Patch& p, F&& f)
     in ("bend", "Bend range", p.bend, 0, 24, 2);
     ch ("quality", "Oversampling", p.quality, { "1x", "2x", "4x" }, 1);
 
-    bo ("fx_dist_on", "Distortion On", p.dist.on, false);
-    ch ("fx_dist_type", "Distortion Type", p.dist.type, { "Soft", "Hard", "Fold", "Crush" }, 0);
-    fl ("fx_dist_drive", "Distortion Drive", p.dist.drive, 0, 1, 0.3f);
-    fl ("fx_dist_tone", "Distortion Tone", p.dist.tone, 0, 1, 0.8f);
-    fl ("fx_dist_mix", "Distortion Mix", p.dist.mix, 0, 1, 1);
-
-    bo ("fx_eq_on", "EQ On", p.eq.on, false);
-    fl ("fx_eq_lg", "EQ Low gain", p.eq.lowGain, -18, 18, 0);
-    fl ("fx_eq_lf", "EQ Low freq", p.eq.lowFreq, 30, 600, 120, 150);
-    fl ("fx_eq_mg", "EQ Mid gain", p.eq.midGain, -18, 18, 0);
-    fl ("fx_eq_mf", "EQ Mid freq", p.eq.midFreq, 100, 8000, 1000, 1000);
-    fl ("fx_eq_mq", "EQ Mid Q", p.eq.midQ, 0.2f, 8, 0.8f, 1.2f);
-    fl ("fx_eq_hg", "EQ High gain", p.eq.highGain, -18, 18, 0);
-    fl ("fx_eq_hf", "EQ High freq", p.eq.highFreq, 1500, 16000, 7000, 6000);
-    fl ("fx_eq_mix", "EQ Mix", p.eq.mix, 0, 1, 1);
-
-    bo ("fx_flt_on", "FX Filter On", p.filterFx.on, false);
-    ch ("fx_flt_type", "FX Filter Type", p.filterFx.type, { "Low pass", "High pass" }, 0);
-    fl ("fx_flt_freq", "FX Filter Freq", p.filterFx.freq, 20, 20000, 8000, 700);
-    fl ("fx_flt_res", "FX Filter Res", p.filterFx.res, 0, 1, 0.1f);
-    fl ("fx_flt_mix", "FX Filter Mix", p.filterFx.mix, 0, 1, 1);
-
-    auto modFx = [&] (S k, S n, Patch::ModFx& m, float rate, float depth, float fb)
+    // The ten effects. Their controls come from the table in FxSpec.h, the newer ones at the end of the list.
+    auto effect = [&] (int unit, bool onlyNew)
     {
-        bo (k + "on", n + "On", m.on, false);
-        fl (k + "rate", n + "Rate", m.rate, 0.02f, 8, rate, 1);
-        fl (k + "depth", n + "Depth", m.depth, 0, 1, depth);
-        fl (k + "fb", n + "Feedback", m.fb, 0, 0.95f, fb);
-        fl (k + "mix", n + "Mix", m.mix, 0, 1, 0.5f);
+        const auto& t = fxType (unit);
+        if (! onlyNew) bo (S (t.prefix) + "on", S (t.hostName) + " On", p.homeOn[unit], false);
+        for (size_t i = 0; i < t.controls.size(); ++i)
+        {
+            const auto& c = t.controls[i];
+            if ((c.version > 1) != onlyNew) continue;
+            const auto kind = c.type == FxControl::Float ? ParamDef::Float : c.type == FxControl::Choice ? ParamDef::Choice : ParamDef::Bool;
+            f (ParamDef { S (t.prefix) + c.id, S (t.hostName) + " " + c.name, kind, c.min, c.max, c.def, c.centre, c.items, version }, p.home[unit][i]);
+        }
     };
-    modFx ("fx_cho_", "Chorus ", p.chorus, 0.6f, 0.5f, 0);
-    modFx ("fx_fla_", "Flanger ", p.flanger, 0.2f, 0.7f, 0.5f);
-    modFx ("fx_pha_", "Phaser ", p.phaser, 0.3f, 0.8f, 0.4f);
-
-    bo ("fx_dly_on", "Delay On", p.delay.on, false);
-    bo ("fx_dly_sync", "Delay Sync", p.delay.sync, true);
-    fl ("fx_dly_time", "Delay Time ms", p.delay.time, 1, 2000, 350, 350);
-    ch ("fx_dly_div", "Delay Division", p.delay.div, choices::divisions(), 7);
-    fl ("fx_dly_fb", "Delay Feedback", p.delay.fb, 0, 0.95f, 0.4f);
-    fl ("fx_dly_tone", "Delay Tone", p.delay.tone, 0, 1, 0.6f);
-    bo ("fx_dly_pp", "Delay Ping-pong", p.delay.pingpong, true);
-    fl ("fx_dly_mix", "Delay Mix", p.delay.mix, 0, 1, 0.3f);
-
-    bo ("fx_rev_on", "Reverb On", p.reverb.on, false);
-    fl ("fx_rev_size", "Reverb Size", p.reverb.size, 0, 1, 0.6f);
-    fl ("fx_rev_decay", "Reverb Decay", p.reverb.decay, 0.2f, 15, 2.5f, 2.5f);
-    fl ("fx_rev_damp", "Reverb Damping", p.reverb.damp, 0, 1, 0.4f);
-    fl ("fx_rev_mix", "Reverb Mix", p.reverb.mix, 0, 1, 0.25f);
-
-    bo ("fx_cmp_on", "Compressor On", p.comp.on, false);
-    fl ("fx_cmp_thr", "Compressor Threshold", p.comp.thresh, -48, 0, -18);
-    fl ("fx_cmp_ratio", "Compressor Ratio", p.comp.ratio, 1, 20, 4, 4);
-    fl ("fx_cmp_att", "Compressor Attack ms", p.comp.attack, 0.1f, 100, 8, 10);
-    fl ("fx_cmp_rel", "Compressor Release ms", p.comp.release, 10, 1000, 120, 150);
-    fl ("fx_cmp_gain", "Compressor Makeup", p.comp.makeup, 0, 24, 3);
-    fl ("fx_cmp_mix", "Compressor Mix", p.comp.mix, 0, 1, 1);
-
-    bo ("fx_wid_on", "Widener On", p.widen.on, false);
-    fl ("fx_wid_width", "Widener Width", p.widen.width, 0, 2, 1.4f);
-    fl ("fx_wid_haas", "Widener Haas ms", p.widen.haas, 0, 20, 0);
-    fl ("fx_wid_mix", "Widener Mix", p.widen.mix, 0, 1, 1);
+    for (int i = 0; i < kNumFx; ++i) effect (i, false);
 
     ch ("seq_mode", "Sequencer Mode", p.seq.mode, { "Off", "Sequencer", "Arpeggiator" }, 0);
     ch ("seq_rate", "Sequencer Rate", p.seq.rate, { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" }, 3);
@@ -272,5 +225,47 @@ void forEachParam (Patch& p, F&& f)
     for (int i = kFirstRoutes; i < kNumMatrix; ++i) route (i);
     for (int i = 0; i < kNumMatrix; ++i)
         ch ("mx" + S (i + 1) + "_pol", "Router " + S (i + 1) + " Polarity", p.mat[i].pol, { "As source", "Unipolar", "Bipolar" }, 0);
+
+    // Version 8: Engine Core, more distortion, effects in any unit, and how voices behave
+    version = 3;
+    bo ("core_on", "Core On", p.core.on, false);
+    fl ("core_x", "Core X", p.core.x, 0, 1, 0.33f);
+    fl ("core_y", "Core Y", p.core.y, 0, 1, 0.4f);
+    fl ("core_amount", "Core Amount", p.core.amount, 0, 1, 0.7f);
+    fl ("core_mix", "Core Mix", p.core.mix, 0, 1, 1);
+    fl ("core_tune", "Core Tune", p.core.tune, -24, 24, 0);
+    fl ("core_track", "Core Key tracking", p.core.track, 0, 1, 1);
+    fl ("core_feedback", "Core Feedback", p.core.feedback, 0, 1, 0.3f);
+    fl ("core_drive", "Core Drive", p.core.drive, 0, 1, 0.25f);
+    fl ("core_body", "Core Body", p.core.body, 0, 1, 0.5f);
+    fl ("core_tone", "Core Tone", p.core.tone, -1, 1, 0);
+    fl ("core_spread", "Core Spread", p.core.spread, 0, 1, 0.35f);
+    fl ("core_motion", "Core Motion", p.core.motion, 0, 1, 0);
+    fl ("core_rate", "Core Motion rate", p.core.rate, 0.02f, 8, 0.25f, 0.8f);
+    bo ("core_sync", "Core Motion sync", p.core.sync, false);
+    ch ("core_div", "Core Motion division", p.core.div, choices::divisions(), 2);
+    ch ("core_orbit", "Core Orbit", p.core.orbit, { "Circle", "Figure 8", "Sweep", "Drift" }, 0);
+    fl ("core_out", "Core Output", p.core.out, -24, 12, 0);
+    ch ("core_place", "Core Position", p.core.place, { "Before effects", "After effects" }, 0);
+
+    for (int i = 0; i < kNumFx; ++i) effect (i, true);
+    for (int i = 0; i < kNumFx; ++i)
+    {
+        const int u = kDefaultFxOrder[(size_t) i]; auto& q = p.unit[u];
+        const S k = "fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_", n = "FX " + unitName (u) + " ";
+        ch (k + "type", n + "Effect", q.type, [] { auto names = fxNames(); names.move (fxEmpty, 0); return names; }(), 1 + u);
+        bo (k + "on", n + "On", q.on, false);
+        for (int c = 0; c < kFxControls; ++c) fl (k + "c" + S (c + 1), n + "Control " + S (c + 1), q.c[c], 0, 1, 0.5f);
+    }
+
+    ch ("voice_steal", "Voice stealing", p.voicing.steal, { "Oldest", "Quietest", "Keep lowest", "Keep all" }, 0);
+    ch ("voice_alloc", "Repeated notes", p.voicing.alloc, { "Reuse voice", "New voice" }, 0);
+    ch ("mono_priority", "Mono priority", p.voicing.priority, { "Last note", "Highest", "Lowest" }, 0);
+    ch ("uni_curve", "Unison spacing", p.voicing.uniCurve, { "Natural", "Even", "Tight centre" }, 0);
+    ch ("uni_stereo", "Unison stereo", p.voicing.uniStereo, { "Alternate", "Fan" }, 0);
+    ch ("glide_mode", "Glide mode", p.voicing.glideMode, { "Always", "Overlapping notes" }, 0);
+    ch ("glide_type", "Glide type", p.voicing.glideType, { "Same time", "Same speed" }, 0);
+    for (int i = 0; i < 2; ++i) fl ("o" + S (i + 1) + "_track", "Osc " + S (i + 1) + " Key tracking", p.osc[i].track, 0, 1, 1);
+    fl ("noise_width", "Noise width", p.voicing.noiseWidth, 0, 1, 0);
 }
 } // namespace ht

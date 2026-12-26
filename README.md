@@ -42,7 +42,9 @@ Then rescan plugins in your DAW.
 | To do this | Do this |
 | --- | --- |
 | Set an exact value | Right-click a knob, then **Type a value** |
-| Reset a control | Double-click it |
+| Reset a control | Double-click it (you can change what a double-click does in **Options**) |
+| Reshape the whole sound | **Core** tab: switch Engine Core on and drag across the sphere |
+| Change the effect in a unit | **Effects** tab: the menu in the title bar of each window |
 | Modulate something | On the **Matrix** tab, choose a source and a target on a free row, then drag the amount |
 | Modulate a knob without leaving the page | Right-click it, then **Modulate with**. **Show in Matrix** jumps to its rows |
 | Assign a hardware knob | Right-click, then **MIDI learn**, and move the hardware control |
@@ -52,7 +54,7 @@ Then rescan plugins in your DAW.
 | Play notes from the computer keyboard | Switch on **Type to play**, left of the piano. A to ; are the white keys, W to P the black ones |
 | Bend by an exact amount | Watch the number beside the pitch wheel, in semitones. Hold Shift while dragging for fine control |
 | Replay the intro | Click the HYPERTRANCE logo |
-| Turn the intro or its sound off | **Options** |
+| Turn the intro or its sound off, change the window size, tune the synth, set up MIDI and CPU use | **Options** |
 
 The lit ring around a knob shows its value. A second colour (violet) shows how far modulation can move it, and the brightest mark shows where it is now.
 
@@ -61,6 +63,40 @@ The lit ring around a knob shows its value. A second colour (violet) shows how f
 The keyboard belongs to your DAW. Clicking knobs, buttons, menus or the piano never takes it, so shortcuts and your DAW's own virtual keyboard keep working. Only these use keys, and only after you click them: text boxes, the preset list (arrow keys), an open panel (Escape) and the cables (Delete and arrow keys). Any key they do not use goes on to the DAW.
 
 **Type to play** is off by default in a DAW and on in the standalone app. While it is on, click the plugin window to play. The choice is remembered.
+
+### Engine Core
+
+Sixteen resonators per channel that follow the notes you play. They sit between the filters and the effects, or after the effects if you choose so on the right.
+
+Drag across the sphere. Left to right runs through four characters: **Hollow**, **Vocal**, **Metallic** and **Resonant**. Upwards makes the resonances sharper, louder and more saturated, with more feedback. Hold Shift for fine control; the mouse wheel changes **Amount**. A click on a character's name goes straight to it.
+
+| Control | What it does |
+| --- | --- |
+| Amount | How far it departs from the plain sound |
+| Tune, Follow keys | Move the resonances, or keep them in one place like the body of an instrument |
+| Drive | Saturates each resonance on its own, so chords stay clear |
+| Feedback | A short delay tuned to the note. Rings, honks and screams |
+| Low end | Keeps the untouched bass below about 115 Hz. Turn it up for basses |
+| Spread | Tunes the two sides apart |
+| Motion | Moves X and Y along a path. The trail on the sphere shows it |
+
+The volume stays about the same wherever you are on the sphere. X, Y, Amount and Tune are targets in the Matrix, and every control can be automated. Switched off, it changes nothing and uses no CPU.
+
+### Effects in any unit
+
+The rack has ten units, A to J. Each can hold any effect, the same effect can be used several times, and a unit can be empty. The number in the title bar is the place in the signal, the letter in the display is the unit. When you change a unit's effect and change back, its settings return.
+
+**FX A main** to **FX J mix** in the Matrix move one unit. The older targets (Dist drive, FX cutoff, Delay mix, Reverb mix, Width) move every effect of that kind.
+
+There are seventeen kinds of distortion. The knobs change with the kind. All are matched in level, so switching compares the character and not the volume. Oversampling is set for each unit, up to 8x.
+
+### Settings
+
+**Options** opens a window of its own. Each group says where its settings are kept: on this computer, with the sound, or with the project. **Starting sound** makes the present sound the one that Init and every new instance begin with.
+
+### Projects and presets from versions 1 to 7
+
+They sound exactly as before. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets saved with version 8 cannot be read correctly by version 7 if they use anything new.
 
 ### The Matrix tab
 
@@ -110,7 +146,7 @@ The intro plays once per DAW session by default. Its sound comes from the plugin
 
 ## Animation
 
-Controls light up, press in and settle back as you use them, and menus and panels unroll. Only the picture is animated: a control always acts on the click itself. Everything stops when nothing is moving. If you have asked Windows or macOS to reduce motion, changes appear at once instead.
+Controls light up, press in and settle back as you use them, and menus and panels unroll. Only the picture is animated: a control always acts on the click itself. Everything stops when nothing is moving. If you have asked Windows or macOS to reduce motion, or chosen **Reduced** in **Options > Interface**, changes appear at once instead.
 
 Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `knobLight`, `faderLight`, `press` and `flash` in `Skin.cpp`.
 
@@ -119,7 +155,9 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | Path | Contents |
 | --- | --- |
 | `Source/Params.h` | Every parameter: ID, name, range, default |
-| `Source/dsp/` | Audio engine. No interface code |
+| `Source/FxSpec.h` | Every effect and its controls, and the kinds of distortion |
+| `Source/Prefs.*` | Settings of this computer, shared by all instances |
+| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `Effects.*` the rack |
 | `Source/PluginProcessor.*` | Host connection, saved state, undo, MIDI learn |
 | `Source/ui/HostKeys.*` | Gives the computer keyboard back to the DAW |
 | `Source/Routing.*` | Connecting, moving and removing modulation routes. Every view uses it |
@@ -128,11 +166,11 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/ui/` | Interface, one file per tab. `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
 | `Assets/` | Fonts and rendered artwork embedded in the plugin |
 | `Artwork/` | Scripts that made them: `make_font.py` (bitmap font), `render.py` and `finish.py` (chrome artwork, needs Blender's `bpy` module). Not needed to build |
-| `Tests/Tests.cpp` | Test runner, built by CMake |
+| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings |
 
 To add a parameter, add a field and one line in `Params.h`. It then appears in the host, presets and undo automatically.
 
-User presets are stored in `HypertranceSynth/Presets` inside your user application data folder. **Options > Open preset folder** takes you there.
+User presets are stored in `HypertranceSynth/Presets` inside your user application data folder. **Options > General > Open preset folder** takes you there.
 
 ## Before you release it
 

@@ -1,9 +1,12 @@
 // Host-facing class: parameters, state, undo, MIDI learn, and the audio graph
-//   MIDI -> Sequencer -> Engine (oversampled) -> HalfBand -> FxChain -> output
+//   MIDI -> Sequencer -> Engine (oversampled) -> HalfBand -> EngineCore -> FxChain -> output
+// EngineCore can also sit after the effects.
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "Params.h"
+#include "Prefs.h"
+#include "dsp/Core.h"
 #include "dsp/Effects.h"
 #include "dsp/Engine.h"
 #include "dsp/Sequencer.h"
@@ -12,8 +15,9 @@ namespace ht
 {
 // What a preset covers. Patch is the whole sound and Seq is the whole sequencer: they never
 // overlap, so changing one cannot disturb the other. Session is everything, for the host's
-// project file. FxUnit covers one effect, chosen by its prefix.
-enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session };
+// project file. FxUnit covers one effect, chosen by its prefix. When it is not in its home unit, the unit's number
+// follows after an @, as in "fx_dly_@0". Core is Engine Core.
+enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core };
 
 struct FactoryTables { std::vector<Wavetable::Ptr> tables = makeFactoryTables(); };
 
@@ -46,6 +50,7 @@ public:
     bool hasEditor() const override                       { return true; }
     const juce::String getName() const override           { return JucePlugin_Name; }
     bool acceptsMidi() const override                     { return true; }
+    bool supportsMPE() const override                     { return prefs->mpe.load() != 0; }
     bool producesMidi() const override                    { return false; }
     double getTailLengthSeconds() const override          { return 6.0; }
     int getNumPrograms() override                         { return 1; }
@@ -57,6 +62,8 @@ public:
     void setStateInformation (const void*, int) override;
 
     // --- Parameters ---
+    struct UnitNames;                                     // gives the general controls names and texts that suit the effect in the unit
+    std::shared_ptr<UnitNames> names;                     // must come before the parameters, which hold on to it
     juce::AudioProcessorValueTreeState apvts;
     std::atomic<float>* routeParams[kNumMatrix][5] {};    // src, via, dst, pol, amt; read many times a second by the UI
     float value (const juce::String& id) const            { return apvts.getRawParameterValue (id)->load(); }
@@ -68,6 +75,28 @@ public:
     Pattern pattern;
     FxOrder getFxOrder() const;
     void setFxOrder (const FxOrder&);
+
+    // --- The effects rack (message thread). `unit` counts from 0 and is named by its home effect; `control` indexes FxType::controls
+    int fxIn (int unit) const;                            // FxId, or fxEmpty
+    void setFx (int unit, int fxId);                      // one undo step. Settings are remembered per unit and effect, so changing back restores them
+    void setDistortionType (int unit, int type);          // also gives the type's own controls their defaults
+    juce::String fxId (int unit, int control) const;      // parameter that currently holds this control
+    juce::String fxOnId (int unit) const;
+    juce::String fxPresetUnit (int unit) const;           // for Kind::FxUnit
+    float fxValue (int unit, int control) const;          // in real units
+    void setFxValue (int unit, int control, float real);
+
+    // --- Tuning: belongs to the project
+    struct Tuning { double a4 = 440; juce::String name; std::vector<double> cents; };        // cents: steps of the scale above its root, the last is the octave. Empty: 12 equal steps
+    Tuning tuning;
+    void setTuning (const Tuning&, bool asDefault = false);
+    static juce::Result readScala (const juce::String& text, Tuning&);
+
+    // --- What Init and new instances start from
+    static juce::File defaultPatchFile();
+    juce::Result saveDefaultPatch();
+    bool modified() const;                                // has the sound changed since it was loaded or saved?
+    void markClean();
     Wavetable::Ptr tableFor (int osc) const;              // what the oscillator currently plays
     void setUserTable (int osc, Wavetable::Ptr, const juce::String& name);
     juce::String tableName (int osc) const;
@@ -91,6 +120,7 @@ public:
     void startLearn (const juce::String& id);
     void clearLearn (const juce::String& id);
     int learnedCC (const juce::String& id) const;
+    void clearAllLearned() { for (auto& c : ccMap) c = -1; }
     bool isLearning (const juce::String& id) const;
 
     // --- Intro sound ---
@@ -107,29 +137,33 @@ public:
     int activeVoices() const                              { return engine.activeVoices(); }
     float pitchBend() const                               { const int v = wheelBend.load(); return v >= 0 ? (float) (v - 8192) / 8192.0f : engine.pitchBend(); }        // -1..1: a move still on its way counts
     int currentStep() const                               { return sequencer.currentStep(); }
-    float gainReduction() const                           { return fx.gainReductionDb.load(); }
+    float gainReduction (int unit) const                  { return fx.gainReduction (unit); }
+    const EngineCore& engineCore() const                  { return core; }
     double cpuLoad() const                                { return loadMeter.getLoadAsProportion(); }
     double hostBpm() const                                { return bpmForUi.load(); }
     void readScope (float* dest, int num) const;
     std::atomic<float> peak { 0 };
     juce::Array<int> lastHeldNotes() const;
-    juce::PropertiesFile& settings()                      { return *props; }
+    juce::PropertiesFile& settings()                      { return *prefs->file; }
+    juce::SharedResourcePointer<Prefs> prefs;
 
 private:
     struct Bind { std::atomic<float>* source; float* target; bool smooth; };
 
     juce::SharedResourcePointer<FactoryTables> factory;
-    std::unique_ptr<juce::PropertiesFile> props;
 
     // Audio side
     Patch smoothed;
     std::vector<Bind> binds;
-    Engine engine;
+    Engine engine { *prefs };
+    EngineCore core;
+    float glideStep = 1;
+    bool transportWasRunning = false;
     FxChain fx;
     Sequencer sequencer;
     HalfBand half4, half2;
     std::array<std::atomic<int>, kNumFx> order;
-    juce::MidiBuffer sequenced;
+    juce::MidiBuffer sequenced, received;
     std::atomic<int> wheelBend { -1 }, wheelMod { -1 };   // -1: nothing new
     double freePpq = 0;
     bool snap = true;
@@ -163,7 +197,15 @@ private:
     std::vector<Snapshot> undoStack, redoStack;
     std::atomic<bool> restoring { false };
 
-    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout (std::shared_ptr<UnitNames>&);
+    std::array<std::atomic<float>*, kNumFx> unitType {};
+    std::map<std::pair<int, int>, std::array<float, kFxControls>> fxMemory;       // (unit, effect) -> controls 0..1
+    juce::CriticalSection unitLock;
+    void refreshUnits();
+    std::vector<float> clean;
+    void applyTuning();
+    const juce::MidiBuffer& filterMidi (const juce::MidiBuffer&);
+    void randomiseEffect (int unit);
     void updatePatch (int numSamples);
     void renderChunk (float* l, float* r, int n, double bpm, double ppq, bool isPlaying);
     void mixIntro (juce::AudioBuffer<float>&, bool transportRunning);

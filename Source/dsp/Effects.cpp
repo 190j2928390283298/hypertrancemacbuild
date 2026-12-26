@@ -5,7 +5,6 @@ namespace ht
 namespace
 {
     constexpr float kTau = juce::MathConstants<float>::twoPi;
-    inline float clamp01 (float v) noexcept { return juce::jlimit (0.0f, 1.0f, v); }
     inline float onePole (float hz, float sr) noexcept { return 1.0f - std::exp (-kTau * hz / sr); }
 }
 
@@ -80,55 +79,369 @@ void DelayLine::prepare (int minSize)
     pos = 0;
 }
 
-// ------------------------------------------------------------------- Chain
-FxChain::FxChain() = default;
+// -------------------------------------------------------------- The effects
+namespace
+{
+struct Equaliser : FxUnit
+{
+    Equaliser() : FxUnit (fxEq) {}
+    Biquad eq[3]; float key[7] = {}, sr = 44100;
+    void prepare (float r) override { sr = r; reset(); }
+    void reset() override { for (auto& b : eq) b.reset(); key[6] = 0; }
+    enum { lg, lf, mg, mf, mq, hg, hf, mix };
+    void process (float* l, float* r, int n, const float* c, double, int) override
+    {
+        if (! std::equal (key, key + 7, c))
+        {
+            std::copy (c, c + 7, key);
+            eq[0].shelf (c[lf], c[lg], sr, false);
+            eq[1].peak (c[mf], c[mq], c[mg], sr);
+            eq[2].shelf (c[hf], c[hg], sr, true);
+        }
+        float* ch[2] = { l, r };
+        for (int k = 0; k < 2; ++k)
+            for (int i = 0; i < n; ++i)
+            {
+                float x = ch[k][i];
+                for (auto& b : eq) x = b.process (k, x);
+                ch[k][i] += c[mix] * (x - ch[k][i]);
+            }
+    }
+};
 
+struct FilterFx : FxUnit
+{
+    FilterFx() : FxUnit (fxFilter) {}
+    Filter filter; float sr = 44100;
+    void prepare (float r) override { sr = r; reset(); }
+    void reset() override { filter.reset(); }
+    enum { type, freq, res, mix };
+    void process (float* l, float* r, int n, const float* c, double, int) override
+    {
+        filter.set (c[freq], c[res], sr);
+        const int kind = c[type] > 0.5f ? 3 : 1;
+        for (int i = 0; i < n; ++i)
+        {
+            l[i] += c[mix] * (filter.process (0, kind, l[i]) - l[i]);
+            r[i] += c[mix] * (filter.process (1, kind, r[i]) - r[i]);
+        }
+    }
+};
+
+enum { mRate, mDepth, mFb, mMix };                        // controls of the three modulation effects
+struct Chorus : FxUnit
+{
+    Chorus() : FxUnit (fxChorus) {}
+    DelayLine line[2]; float phase = 0, sr = 44100;
+    void prepare (float r) override { sr = r; for (auto& d : line) d.prepare ((int) (0.05f * sr)); reset(); }
+    void reset() override { for (auto& d : line) d.clear(); }
+    void process (float* l, float* r, int n, const float* c, double, int) override
+    {
+        float* ch[2] = { l, r };
+        const float step = c[mRate] / sr, base = 0.012f * sr, depth = c[mDepth] * 0.006f * sr;
+        for (int i = 0; i < n; ++i)
+        {
+            phase += step; if (phase >= 1) phase -= 1;
+            for (int k = 0; k < 2; ++k)
+            {
+                float wet = 0;
+                for (int v = 0; v < 3; ++v)
+                    wet += line[k].read (base * (1.0f + 0.25f * (float) v)
+                                         + depth * std::sin (kTau * (phase + (float) v / 3.0f + 0.25f * (float) k)));
+                wet *= 0.5f;
+                line[k].push (ch[k][i] + wet * c[mFb] * 0.6f);
+                ch[k][i] = ch[k][i] * (1 - c[mMix] * 0.5f) + wet * c[mMix];
+            }
+        }
+    }
+};
+struct Flanger : FxUnit
+{
+    Flanger() : FxUnit (fxFlanger) {}
+    DelayLine line[2]; float phase = 0, back[2] = {}, sr = 44100;
+    void prepare (float r) override { sr = r; for (auto& d : line) d.prepare ((int) (0.02f * sr)); reset(); }
+    void reset() override { for (auto& d : line) d.clear(); back[0] = back[1] = 0; }
+    void process (float* l, float* r, int n, const float* c, double, int) override
+    {
+        float* ch[2] = { l, r };
+        const float step = c[mRate] / sr;
+        for (int i = 0; i < n; ++i)
+        {
+            phase += step; if (phase >= 1) phase -= 1;
+            for (int k = 0; k < 2; ++k)
+            {
+                const float s = 0.5f + 0.5f * std::sin (kTau * (phase + 0.25f * (float) k));
+                line[k].push (ch[k][i] + back[k] * c[mFb]);
+                const float wet = line[k].read (sr * (0.0004f + 0.006f * c[mDepth] * s * s));
+                back[k] = fastTanh (wet);
+                ch[k][i] += c[mMix] * (0.7f * (ch[k][i] + wet) - ch[k][i]);
+            }
+        }
+    }
+};
+struct Phaser : FxUnit
+{
+    Phaser() : FxUnit (fxPhaser) {}
+    float phase = 0, back[2] = {}, state[2][6] = {}, sr = 44100;
+    void prepare (float r) override { sr = r; reset(); }
+    void reset() override { for (auto& c : state) for (auto& v : c) v = 0; back[0] = back[1] = 0; }
+    void process (float* l, float* r, int n, const float* c, double, int) override
+    {
+        float* ch[2] = { l, r };
+        phase += c[mRate] * (float) n / sr; phase -= std::floor (phase);
+        for (int k = 0; k < 2; ++k)
+        {
+            const float s = std::sin (kTau * (phase + 0.2f * (float) k));
+            const float f = 900.0f * std::exp2 (2.4f * c[mDepth] * s);
+            const float t = std::tan (juce::MathConstants<float>::pi * juce::jmin (f, sr * 0.4f) / sr), a = (t - 1) / (t + 1);
+            for (int i = 0; i < n; ++i)
+            {
+                float x = ch[k][i] + back[k] * c[mFb] * 0.85f;
+                for (auto& z : state[k]) { const float y = a * x + z; z = x - a * y; x = y; }
+                back[k] = fastTanh (x);
+                ch[k][i] += c[mMix] * (0.7f * (ch[k][i] + x) - ch[k][i]);
+            }
+        }
+    }
+};
+
+struct Delay : FxUnit
+{
+    Delay() : FxUnit (fxDelay) {}
+    DelayLine line[2]; float length = 0, low[2] = {}, high[2] = {}, sr = 44100;
+    void prepare (float r) override { sr = r; for (auto& d : line) d.prepare ((int) (4.2f * sr)); reset(); }
+    void reset() override { for (auto& d : line) d.clear(); length = 0; for (int c = 0; c < 2; ++c) low[c] = high[c] = 0; }
+    enum { sync, time, div, fb, tone, pingpong, mix_ };
+    void process (float* l, float* r, int n, const float* q, double tempo, int) override
+    {
+        const float target = juce::jlimit (1.0f, sr * 4.0f, q[sync] > 0.5f ? (float) (choices::divisionBeats ((int) q[div]) * 60.0 / tempo) * sr
+                                                                          : q[time] * 0.001f * sr);
+        if (length <= 0) length = target;
+        const float lp = onePole (600.0f * std::pow (30.0f, q[tone]), sr), hp = onePole (120, sr);
+        const float mix = q[mix_], dry = juce::jmin (1.0f, 2 - 2 * mix), wet = juce::jmin (1.0f, 2 * mix);
+        const bool pp = q[pingpong] > 0.5f;
+        for (int i = 0; i < n; ++i)
+        {
+            length += (target - length) * 0.0004f;
+            float d[2] = { line[0].read (length), line[1].read (length) };
+            for (int c = 0; c < 2; ++c)
+            {
+                low[c] += lp * (d[c] - low[c]);
+                high[c] += hp * (low[c] - high[c]);
+                d[c] = low[c] - high[c];
+            }
+            if (pp)
+            {
+                line[0].push (0.5f * (l[i] + r[i]) + fastTanh (d[1] * q[fb]));
+                line[1].push (d[0]);
+            }
+            else
+            {
+                line[0].push (l[i] + fastTanh (d[0] * q[fb]));
+                line[1].push (r[i] + fastTanh (d[1] * q[fb]));
+            }
+            l[i] = l[i] * dry + d[0] * wet;
+            r[i] = r[i] * dry + d[1] * wet;
+        }
+    }
+};
+
+// Eight-line feedback delay network with input diffusion and slow line modulation.
+struct Reverb : FxUnit
+{
+    Reverb() : FxUnit (fxReverb) {}
+    std::array<DelayLine, 8> fdn, diffuse;
+    float fdnLp[8] = {}, revHp[2] = {}, revPhase = 0, sr = 44100;
+    void prepare (float r) override { sr = r; for (auto& d : fdn) d.prepare ((int) (0.16f * sr)); for (auto& d : diffuse) d.prepare ((int) (0.02f * sr)); reset(); }
+    void reset() override { for (auto& d : fdn) d.clear(); for (auto& d : diffuse) d.clear(); for (auto& v : fdnLp) v = 0; revHp[0] = revHp[1] = 0; }
+    enum { size, decay, damping, mix_ };
+    void process (float* l, float* r, int n, const float* q, double, int) override
+    {
+        static constexpr float lineMs[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.0f, 59.9f, 67.7f, 73.1f };
+        static constexpr float apMs[8]   = { 4.77f, 3.59f, 12.73f, 9.30f, 5.17f, 3.89f, 11.93f, 8.91f };
+        const float scale = (0.35f + 1.45f * q[size]) * 0.001f * sr;
+        const float damp = onePole (18000.0f * std::pow (0.07f, q[damping]), sr), hp = onePole (140, sr);
+        const float mix = q[mix_], dry = juce::jmin (1.0f, 2 - 2 * mix), wet = juce::jmin (1.0f, 2 * mix) * 0.9f;
+
+        revPhase += 0.37f * (float) n / sr; revPhase -= std::floor (revPhase);
+        float len[8], g[8];
+        for (int k = 0; k < 8; ++k)
+        {
+            len[k] = lineMs[k] * scale + 6.0f + 5.0f * std::sin (kTau * (revPhase + (float) k * 0.125f));
+            g[k] = std::pow (10.0f, -3.0f * len[k] / (q[decay] * sr));
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            float in[2] = { l[i], r[i] };
+            for (int c = 0; c < 2; ++c)
+            {
+                revHp[c] += hp * (in[c] - revHp[c]);
+                float x = in[c] - revHp[c];
+                for (int a = 0; a < 4; ++a)
+                {
+                    auto& d = diffuse[(size_t) (c * 4 + a)];
+                    const float z = d.read (apMs[c * 4 + a] * 0.001f * sr), y = z - 0.65f * x;
+                    d.push (x + 0.65f * y);
+                    x = y;
+                }
+                in[c] = x * 0.35f;
+            }
+            float o[8], sum = 0;
+            for (int k = 0; k < 8; ++k)
+            {
+                fdnLp[k] += damp * (fdn[(size_t) k].read (len[k]) - fdnLp[k]);
+                o[k] = fdnLp[k] * g[k];
+                sum += o[k];
+            }
+            sum *= 0.25f;
+            for (int k = 0; k < 8; ++k) fdn[(size_t) k].push (in[k & 1] + o[k] - sum);
+            l[i] = l[i] * dry + wet * (o[0] - o[2] + o[4] - o[6] + 0.4f * (o[1] - o[5]));
+            r[i] = r[i] * dry + wet * (o[1] - o[3] + o[5] - o[7] + 0.4f * (o[2] - o[6]));
+        }
+    }
+};
+
+struct Compressor : FxUnit
+{
+    Compressor() : FxUnit (fxComp) {}
+    float env = 0, sr = 44100;
+    void prepare (float r) override { sr = r; reset(); }
+    void reset() override { env = 0; }
+    float gainReduction() const override { return env; }
+    enum { thresh, ratio, attack, release, makeup, mix };
+    void process (float* l, float* r, int n, const float* q, double, int) override
+    {
+        const float att = std::exp (-1.0f / (q[attack] * 0.001f * sr)), rel = std::exp (-1.0f / (q[release] * 0.001f * sr));
+        const float slope = 1.0f - 1.0f / q[ratio], knee = 6.0f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float level = juce::Decibels::gainToDecibels (juce::jmax (std::abs (l[i]), std::abs (r[i])), -100.0f) - q[thresh];
+            const float overDb = level <= -knee / 2 ? 0 : level >= knee / 2 ? level : (level + knee / 2) * (level + knee / 2) / (2 * knee);
+            const float gr = overDb * slope;
+            env = gr + (env - gr) * (gr > env ? att : rel);
+            const float g = std::pow (10.0f, (q[makeup] - env) * 0.05f);
+            const float k = 1.0f + q[mix] * (g - 1.0f);
+            l[i] *= k; r[i] *= k;
+        }
+    }
+};
+
+struct Widener : FxUnit
+{
+    Widener() : FxUnit (fxWiden) {}
+    DelayLine line; float sr = 44100;
+    void prepare (float r) override { sr = r; line.prepare ((int) (0.03f * sr)); reset(); }
+    void reset() override { line.clear(); }
+    enum { width_, haas_, mix };
+    void process (float* l, float* r, int n, const float* q, double, int) override
+    {
+        const float width = q[width_], haas = q[haas_] * 0.001f * sr;
+        for (int i = 0; i < n; ++i)
+        {
+            const float mid = 0.5f * (l[i] + r[i]), side = 0.5f * (l[i] - r[i]) * width;
+            line.push (mid - side);
+            l[i] += q[mix] * (mid + side - l[i]);
+            r[i] += q[mix] * (line.read (haas) - r[i]);
+        }
+    }
+};
+} // namespace
+
+std::unique_ptr<FxUnit> FxUnit::make (int id, float rate)
+{
+    std::unique_ptr<FxUnit> u;
+    switch (id)
+    {
+        case fxDist:    u = std::make_unique<Distortion>(); break;
+        case fxEq:      u = std::make_unique<Equaliser>(); break;
+        case fxFilter:  u = std::make_unique<FilterFx>(); break;
+        case fxChorus:  u = std::make_unique<Chorus>(); break;
+        case fxFlanger: u = std::make_unique<Flanger>(); break;
+        case fxPhaser:  u = std::make_unique<Phaser>(); break;
+        case fxDelay:   u = std::make_unique<Delay>(); break;
+        case fxReverb:  u = std::make_unique<Reverb>(); break;
+        case fxComp:    u = std::make_unique<Compressor>(); break;
+        case fxWiden:   u = std::make_unique<Widener>(); break;
+        default: return nullptr;                                          // an empty unit
+    }
+    u->prepare (rate);
+    return u;
+}
+
+// ------------------------------------------------------------------- Chain
 void FxChain::prepare (double sampleRate)
 {
     sr = (float) sampleRate;
-    over.initProcessing (kFxChunk);
-    for (auto& d : chorusLine) d.prepare ((int) (0.05f * sr));
-    for (auto& d : flangeLine) d.prepare ((int) (0.02f * sr));
-    for (auto& d : delayLine)  d.prepare ((int) (4.2f * sr));
-    haasLine.prepare ((int) (0.03f * sr));
-    for (auto& d : fdn)     d.prepare ((int) (0.16f * sr));
-    for (auto& d : diffuse) d.prepare ((int) (0.02f * sr));
-    reset();
+    const juce::SpinLock::ScopedLockType held (lock);
+    for (auto& s : slots)
+    {
+        if (s.waiting) { s.unit = std::move (s.incoming); s.waiting = false; }
+        if (s.unit != nullptr) s.unit->prepare (sr);
+    }
+    retired.clear(); retired.reserve (64);
+    for (auto& s : slots) s.active = 0;
+    swapGain = 1;
 }
 
 void FxChain::reset()
 {
-    for (int i = 0; i < kNumFx; ++i) { resetUnit (i); active[(size_t) i] = 0; }
+    for (auto& s : slots) { if (s.unit != nullptr) s.unit->reset(); s.active = 0; }
     swapGain = 1;
 }
 
-void FxChain::resetUnit (int id)
+void FxChain::install (int unit, int fxId)
 {
-    switch (id)
+    auto& s = slots[(size_t) unit];
+    if (s.installed == fxId) return;
+    s.installed = fxId;
+    auto fresh = FxUnit::make (fxId, sr);                                  // slow, so before taking the lock
     {
-        case fxDist:    over.reset(); distTone[0] = distTone[1] = 0; break;
-        case fxEq:      for (auto& b : eq) b.reset(); eqKey[6] = 0; break;
-        case fxFilter:  filter.reset(); break;
-        case fxChorus:  for (auto& d : chorusLine) d.clear(); break;
-        case fxFlanger: for (auto& d : flangeLine) d.clear(); flaFb[0] = flaFb[1] = 0; break;
-        case fxPhaser:  for (auto& c : phaZ) for (auto& v : c) v = 0; phaFb[0] = phaFb[1] = 0; break;
-        case fxDelay:   for (auto& d : delayLine) d.clear(); delayTime = 0; for (int c = 0; c < 2; ++c) delayLp[c] = delayHp[c] = 0; break;
-        case fxReverb:  for (auto& d : fdn) d.clear(); for (auto& d : diffuse) d.clear(); for (auto& v : fdnLp) v = 0; revHp[0] = revHp[1] = 0; break;
-        case fxComp:    compEnv = 0; break;
-        case fxWiden:   haasLine.clear(); break;
-        default: break;
+        const juce::SpinLock::ScopedLockType held (lock);
+        std::swap (s.incoming, fresh);
+        s.waiting = true;
     }
 }
+void FxChain::clean()
+{
+    std::vector<std::unique_ptr<FxUnit>> old; old.reserve (64);
+    const juce::SpinLock::ScopedLockType held (lock);
+    std::swap (old, retired);                                             // deleted here, after the lock is released
+}
 
-void FxChain::process (float* l, float* r, int n, const Patch& patch, const float* mods, double bpm, const FxOrder& order)
+// Control values in real units with the modulation added. The router's older targets (Dist drive, FX cutoff and so on)
+// reach every effect of their kind; "FX A main" and "FX A mix" reach one unit.
+void FxChain::readControls (int u, const Patch& p, const float* m, float glide)
+{
+    auto& s = slots[(size_t) u]; const int id = s.unit->type; const auto& t = fxType (id); const auto& q = p.unit[u];
+    if ((int) q.type != id + 1) return;                                    // about to be replaced: hold the last values while it fades
+    const int count = (int) t.controls.size();
+    if (id == u) std::copy (p.home[u], p.home[u] + count, s.value.begin());
+    else
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& c = t.controls[(size_t) i]; auto& raw = s.raw[(size_t) i];
+            raw = c.type == FxControl::Float ? raw + glide * (q.c[i] - raw) : q.c[i];
+            s.value[(size_t) i] = c.toReal (raw);
+        }
+    if (t.main < 0) return;
+    const int letter = unitLetter (u);
+    float main = m[dFxMain + letter], mix = m[dFxMix + letter];
+    switch (id) { case fxDist: main += m[dDist]; break; case fxFilter: main += m[dFxCut]; break; case fxWiden: main += m[dWidth]; break; case fxDelay: mix += m[dDelayMix]; break; case fxReverb: mix += m[dRevMix]; break; default: break; }
+    auto add = [&s, &t] (int control, float amount)
+    {
+        const auto& c = t.controls[(size_t) control]; auto& v = s.value[(size_t) control];
+        if (c.centre > 0) { if (! juce::exactlyEqual (amount, 0.0f)) v = c.toReal (c.to01 (v) + amount); }
+        else v = juce::jlimit (c.min, c.max, v + (c.max - c.min) * amount);
+    };
+    if (id == fxFilter) s.value[(size_t) t.main] *= std::exp2 (8.0f * juce::jlimit (-1.5f, 1.5f, main));
+    else add (t.main, main);
+    add (t.mix, mix);
+}
+
+void FxChain::process (float* l, float* r, int n, const Patch& patch, const float* mods, double bpm, const FxOrder& order, float glide)
 {
     jassert (n <= kFxChunk);
-    p = &patch; m = mods; tempo = bpm;
-
-    static constexpr Fn units[] = { &FxChain::distortion, &FxChain::equaliser, &FxChain::filterUnit, &FxChain::chorus, &FxChain::flanger,
-                                    &FxChain::phaser, &FxChain::delay, &FxChain::reverb, &FxChain::compressor, &FxChain::widener };
-    const float on[] = { patch.dist.on, patch.eq.on, patch.filterFx.on, patch.chorus.on, patch.flanger.on,
-                         patch.phaser.on, patch.delay.on, patch.reverb.on, patch.comp.on, patch.widen.on };
+    const int maxOver = maxOversampling.load (std::memory_order_relaxed);
 
     // A new order takes effect at the bottom of a short dip, so dragging never clicks.
     const float fade = (float) n / (0.006f * sr);
@@ -141,18 +454,48 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
     else swapGain = juce::jmin (1.0f, swapGain + fade);
 
     float dl[kFxChunk], dr[kFxChunk];
-    for (int id : current)
+    for (int u : current)
     {
-        auto& a = active[(size_t) id];
-        const float target = on[id] > 0.5f ? 1.0f : 0.0f;
-        if (a <= 0 && target <= 0) continue;
+        auto& s = slots[(size_t) u]; const auto& q = patch.unit[u];
+        const int wanted = (int) q.type - 1 < 0 ? (int) fxEmpty : (int) q.type - 1;
+        if (s.active <= 0 && (s.unit == nullptr ? wanted != fxEmpty : s.unit->type != wanted))
+        {
+            const juce::SpinLock::ScopedTryLockType held (lock);          // if the other thread is just handing it over, the next chunk will do
+            if (held.isLocked() && s.waiting && retired.size() < retired.capacity())
+            {
+                if (s.unit != nullptr) retired.push_back (std::move (s.unit));
+                s.unit = std::move (s.incoming); s.waiting = false;
+                for (int i = 0; i < kFxControls; ++i) s.raw[(size_t) i] = q.c[i];
+            }
+        }
+        if (s.unit == nullptr) continue;
+        const int id = s.unit->type;
+        const float target = id == wanted && (id == u ? patch.homeOn[u] : q.on) > 0.5f ? 1.0f : 0.0f;
+        if (s.active <= 0 && target <= 0) { s.feed = -1; reduction[(size_t) u].store (0, std::memory_order_relaxed); continue; }
+        if (s.active <= 0) for (int i = 0; i < kFxControls; ++i) s.raw[(size_t) i] = q.c[i];
 
-        const float a0 = a;
+        // Switched on in the middle of a sound: its input fades in first. Otherwise every delay inside it would pass on
+        // the sudden start as a click some milliseconds later.
+        if (s.active <= 0)
+        {
+            if (s.feed < 0) { float peak = 0; for (int i = 0; i < n; ++i) peak = juce::jmax (peak, std::abs (l[i]), std::abs (r[i])); s.feed = peak > 1.0e-5f ? 0.0f : 1.0f; }
+            if (s.feed < 1)
+            {
+                const float f0 = s.feed; s.feed = juce::jmin (1.0f, f0 + fade);
+                for (int i = 0; i < n; ++i) { const float w = f0 + (s.feed - f0) * (float) (i + 1) / (float) n; dl[i] = l[i] * w; dr[i] = r[i] * w; }
+                readControls (u, patch, mods, glide);
+                s.unit->process (dl, dr, n, s.value.data(), bpm, maxOver);
+                continue;                                                  // what comes out is not used yet
+            }
+        }
+
+        const float a0 = s.active;
+        auto& a = s.active;
         a = target > 0 ? juce::jmin (1.0f, a + fade) : juce::jmax (0.0f, a - fade);
         std::copy (l, l + n, dl);
         std::copy (r, r + n, dr);
-        const Fn unit = units[id];
-        (this->*unit) (l, r, n);
+        readControls (u, patch, mods, glide);
+        s.unit->process (l, r, n, s.value.data(), bpm, maxOver);
         if (a0 < 1 || a < 1)
             for (int i = 0; i < n; ++i)
             {
@@ -160,7 +503,8 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
                 l[i] = dl[i] + w * (l[i] - dl[i]);
                 r[i] = dr[i] + w * (r[i] - dr[i]);
             }
-        if (a <= 0) resetUnit (id);
+        reduction[(size_t) u].store (s.unit->gainReduction(), std::memory_order_relaxed);
+        if (a <= 0) { s.unit->reset(); s.feed = -1; }
     }
     if (gainStart < 1 || swapGain < 1)
         for (int i = 0; i < n; ++i)
@@ -168,266 +512,5 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
             const float g = gainStart + (swapGain - gainStart) * (float) (i + 1) / (float) n;
             l[i] *= g; r[i] *= g;
         }
-    if (patch.comp.on < 0.5f) gainReductionDb.store (0, std::memory_order_relaxed);
-}
-
-float FxChain::shape (int type, float drive, float x) noexcept
-{
-    const float g = 1.0f + drive * drive * 30.0f;
-    switch (type)
-    {
-        case 0:  return std::tanh (x * g) / std::sqrt (g) * 1.35f;
-        case 1:  return juce::jlimit (-1.0f, 1.0f, x * g) / std::sqrt (g) * 1.35f;
-        case 2:  return std::sin (x * (1.0f + drive * 7.0f) * 1.5f) * 0.8f;
-        default:
-        {
-            const float steps = std::exp2 (12.0f - drive * 9.5f);
-            return std::round (x * steps) / steps;
-        }
-    }
-}
-
-void FxChain::distortion (float* l, float* r, int n)
-{
-    const auto& q = p->dist;
-    const float drive = clamp01 (q.drive + m[dDist]), mix = q.mix;
-    const int type = (int) q.type;
-    float* ch[2] = { l, r };
-    const float tone = onePole (400.0f * std::pow (50.0f, q.tone), type == 3 ? sr : sr * 4);
-
-    if (type == 3)                                        // crush: aliasing is the point, so no oversampling
-    {
-        const float step = 1.0f / (1.0f + drive * drive * 24.0f);
-        for (int i = 0; i < n; ++i)
-        {
-            crushPhase += step;
-            const bool take = crushPhase >= 1.0f;
-            if (take) crushPhase -= 1.0f;
-            for (int c = 0; c < 2; ++c)
-            {
-                if (take) crushHold[c] = shape (3, drive, ch[c][i]);
-                distTone[c] += tone * (crushHold[c] - distTone[c]);
-                ch[c][i] += mix * (distTone[c] - ch[c][i]);
-            }
-        }
-        return;
-    }
-    juce::dsp::AudioBlock<float> block (ch, 2, (size_t) n);
-    auto up = over.processSamplesUp (block);
-    for (int c = 0; c < 2; ++c)
-    {
-        auto* d = up.getChannelPointer ((size_t) c);
-        for (size_t i = 0; i < up.getNumSamples(); ++i)
-        {
-            distTone[c] += tone * (shape (type, drive, d[i]) - distTone[c]);
-            d[i] += mix * (distTone[c] - d[i]);
-        }
-    }
-    over.processSamplesDown (block);
-}
-
-void FxChain::equaliser (float* l, float* r, int n)
-{
-    const auto& q = p->eq;
-    const float key[7] = { q.lowGain, q.lowFreq, q.midGain, q.midFreq, q.midQ, q.highGain, q.highFreq };
-    if (! std::equal (key, key + 7, eqKey))
-    {
-        std::copy (key, key + 7, eqKey);
-        eq[0].shelf (q.lowFreq, q.lowGain, sr, false);
-        eq[1].peak (q.midFreq, q.midQ, q.midGain, sr);
-        eq[2].shelf (q.highFreq, q.highGain, sr, true);
-    }
-    float* ch[2] = { l, r };
-    for (int c = 0; c < 2; ++c)
-        for (int i = 0; i < n; ++i)
-        {
-            float x = ch[c][i];
-            for (auto& b : eq) x = b.process (c, x);
-            ch[c][i] += q.mix * (x - ch[c][i]);
-        }
-}
-
-void FxChain::filterUnit (float* l, float* r, int n)
-{
-    const auto& q = p->filterFx;
-    filter.set (q.freq * std::exp2 (8.0f * juce::jlimit (-1.5f, 1.5f, m[dFxCut])), q.res, sr);
-    const int type = q.type > 0.5f ? 3 : 1;
-    for (int i = 0; i < n; ++i)
-    {
-        l[i] += q.mix * (filter.process (0, type, l[i]) - l[i]);
-        r[i] += q.mix * (filter.process (1, type, r[i]) - r[i]);
-    }
-}
-
-void FxChain::chorus (float* l, float* r, int n)
-{
-    const auto& q = p->chorus;
-    float* ch[2] = { l, r };
-    const float step = q.rate / sr, base = 0.012f * sr, depth = q.depth * 0.006f * sr;
-    for (int i = 0; i < n; ++i)
-    {
-        choPhase += step; if (choPhase >= 1) choPhase -= 1;
-        for (int c = 0; c < 2; ++c)
-        {
-            float wet = 0;
-            for (int v = 0; v < 3; ++v)
-                wet += chorusLine[c].read (base * (1.0f + 0.25f * (float) v)
-                                           + depth * std::sin (kTau * (choPhase + (float) v / 3.0f + 0.25f * (float) c)));
-            wet *= 0.5f;
-            chorusLine[c].push (ch[c][i] + wet * q.fb * 0.6f);
-            ch[c][i] = ch[c][i] * (1 - q.mix * 0.5f) + wet * q.mix;
-        }
-    }
-}
-
-void FxChain::flanger (float* l, float* r, int n)
-{
-    const auto& q = p->flanger;
-    float* ch[2] = { l, r };
-    const float step = q.rate / sr;
-    for (int i = 0; i < n; ++i)
-    {
-        flaPhase += step; if (flaPhase >= 1) flaPhase -= 1;
-        for (int c = 0; c < 2; ++c)
-        {
-            const float s = 0.5f + 0.5f * std::sin (kTau * (flaPhase + 0.25f * (float) c));
-            flangeLine[c].push (ch[c][i] + flaFb[c] * q.fb);
-            const float wet = flangeLine[c].read (sr * (0.0004f + 0.006f * q.depth * s * s));
-            flaFb[c] = fastTanh (wet);
-            ch[c][i] += q.mix * (0.7f * (ch[c][i] + wet) - ch[c][i]);
-        }
-    }
-}
-
-void FxChain::phaser (float* l, float* r, int n)
-{
-    const auto& q = p->phaser;
-    float* ch[2] = { l, r };
-    phaPhase += q.rate * (float) n / sr; phaPhase -= std::floor (phaPhase);
-    for (int c = 0; c < 2; ++c)
-    {
-        const float s = std::sin (kTau * (phaPhase + 0.2f * (float) c));
-        const float f = 900.0f * std::exp2 (2.4f * q.depth * s);
-        const float t = std::tan (juce::MathConstants<float>::pi * juce::jmin (f, sr * 0.4f) / sr), a = (t - 1) / (t + 1);
-        for (int i = 0; i < n; ++i)
-        {
-            float x = ch[c][i] + phaFb[c] * q.fb * 0.85f;
-            for (auto& z : phaZ[c]) { const float y = a * x + z; z = x - a * y; x = y; }
-            phaFb[c] = fastTanh (x);
-            ch[c][i] += q.mix * (0.7f * (ch[c][i] + x) - ch[c][i]);
-        }
-    }
-}
-
-void FxChain::delay (float* l, float* r, int n)
-{
-    const auto& q = p->delay;
-    const float target = juce::jlimit (1.0f, sr * 4.0f, q.sync > 0.5f ? (float) (choices::divisionBeats ((int) q.div) * 60.0 / tempo) * sr
-                                                                      : q.time * 0.001f * sr);
-    if (delayTime <= 0) delayTime = target;
-    const float lp = onePole (600.0f * std::pow (30.0f, q.tone), sr), hp = onePole (120, sr);
-    const float mix = clamp01 (q.mix + m[dDelayMix]), dry = juce::jmin (1.0f, 2 - 2 * mix), wet = juce::jmin (1.0f, 2 * mix);
-    const bool pp = q.pingpong > 0.5f;
-    for (int i = 0; i < n; ++i)
-    {
-        delayTime += (target - delayTime) * 0.0004f;
-        float d[2] = { delayLine[0].read (delayTime), delayLine[1].read (delayTime) };
-        for (int c = 0; c < 2; ++c)
-        {
-            delayLp[c] += lp * (d[c] - delayLp[c]);
-            delayHp[c] += hp * (delayLp[c] - delayHp[c]);
-            d[c] = delayLp[c] - delayHp[c];
-        }
-        if (pp)
-        {
-            delayLine[0].push (0.5f * (l[i] + r[i]) + fastTanh (d[1] * q.fb));
-            delayLine[1].push (d[0]);
-        }
-        else
-        {
-            delayLine[0].push (l[i] + fastTanh (d[0] * q.fb));
-            delayLine[1].push (r[i] + fastTanh (d[1] * q.fb));
-        }
-        l[i] = l[i] * dry + d[0] * wet;
-        r[i] = r[i] * dry + d[1] * wet;
-    }
-}
-
-// Eight-line feedback delay network with input diffusion and slow line modulation.
-void FxChain::reverb (float* l, float* r, int n)
-{
-    static constexpr float lineMs[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.0f, 59.9f, 67.7f, 73.1f };
-    static constexpr float apMs[8]   = { 4.77f, 3.59f, 12.73f, 9.30f, 5.17f, 3.89f, 11.93f, 8.91f };
-    const auto& q = p->reverb;
-    const float scale = (0.35f + 1.45f * q.size) * 0.001f * sr;
-    const float damp = onePole (18000.0f * std::pow (0.07f, q.damp), sr), hp = onePole (140, sr);
-    const float mix = clamp01 (q.mix + m[dRevMix]), dry = juce::jmin (1.0f, 2 - 2 * mix), wet = juce::jmin (1.0f, 2 * mix) * 0.9f;
-
-    revPhase += 0.37f * (float) n / sr; revPhase -= std::floor (revPhase);
-    float len[8], g[8];
-    for (int k = 0; k < 8; ++k)
-    {
-        len[k] = lineMs[k] * scale + 6.0f + 5.0f * std::sin (kTau * (revPhase + (float) k * 0.125f));
-        g[k] = std::pow (10.0f, -3.0f * len[k] / (q.decay * sr));
-    }
-    for (int i = 0; i < n; ++i)
-    {
-        float in[2] = { l[i], r[i] };
-        for (int c = 0; c < 2; ++c)
-        {
-            revHp[c] += hp * (in[c] - revHp[c]);
-            float x = in[c] - revHp[c];
-            for (int a = 0; a < 4; ++a)
-            {
-                auto& d = diffuse[(size_t) (c * 4 + a)];
-                const float z = d.read (apMs[c * 4 + a] * 0.001f * sr), y = z - 0.65f * x;
-                d.push (x + 0.65f * y);
-                x = y;
-            }
-            in[c] = x * 0.35f;
-        }
-        float o[8], sum = 0;
-        for (int k = 0; k < 8; ++k)
-        {
-            fdnLp[k] += damp * (fdn[(size_t) k].read (len[k]) - fdnLp[k]);
-            o[k] = fdnLp[k] * g[k];
-            sum += o[k];
-        }
-        sum *= 0.25f;
-        for (int k = 0; k < 8; ++k) fdn[(size_t) k].push (in[k & 1] + o[k] - sum);
-        l[i] = l[i] * dry + wet * (o[0] - o[2] + o[4] - o[6] + 0.4f * (o[1] - o[5]));
-        r[i] = r[i] * dry + wet * (o[1] - o[3] + o[5] - o[7] + 0.4f * (o[2] - o[6]));
-    }
-}
-
-void FxChain::compressor (float* l, float* r, int n)
-{
-    const auto& q = p->comp;
-    const float att = std::exp (-1.0f / (q.attack * 0.001f * sr)), rel = std::exp (-1.0f / (q.release * 0.001f * sr));
-    const float slope = 1.0f - 1.0f / q.ratio, knee = 6.0f;
-    for (int i = 0; i < n; ++i)
-    {
-        const float level = juce::Decibels::gainToDecibels (juce::jmax (std::abs (l[i]), std::abs (r[i])), -100.0f) - q.thresh;
-        const float overDb = level <= -knee / 2 ? 0 : level >= knee / 2 ? level : (level + knee / 2) * (level + knee / 2) / (2 * knee);
-        const float gr = overDb * slope;
-        compEnv = gr + (compEnv - gr) * (gr > compEnv ? att : rel);
-        const float g = std::pow (10.0f, (q.makeup - compEnv) * 0.05f);
-        const float k = 1.0f + q.mix * (g - 1.0f);
-        l[i] *= k; r[i] *= k;
-    }
-    gainReductionDb.store (compEnv, std::memory_order_relaxed);
-}
-
-void FxChain::widener (float* l, float* r, int n)
-{
-    const auto& q = p->widen;
-    const float width = juce::jlimit (0.0f, 2.0f, q.width + 2.0f * m[dWidth]), haas = q.haas * 0.001f * sr;
-    for (int i = 0; i < n; ++i)
-    {
-        const float mid = 0.5f * (l[i] + r[i]), side = 0.5f * (l[i] - r[i]) * width;
-        haasLine.push (mid - side);
-        l[i] += q.mix * (mid + side - l[i]);
-        r[i] += q.mix * (haasLine.read (haas) - r[i]);
-    }
 }
 } // namespace ht

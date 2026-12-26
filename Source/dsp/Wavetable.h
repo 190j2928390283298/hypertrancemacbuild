@@ -55,6 +55,14 @@ public:
         return a + (framePos - (float) f0) * (hermite (level, f1, phase) - a);
     }
 
+    // Straight lines between samples: about a third cheaper, slightly duller and noisier at the very top.
+    float readDraft (int level, float framePos, float phase) const noexcept
+    {
+        const int f = juce::jlimit (0, frames - 1, (int) (framePos + 0.5f)); const float x = phase * (float) N; int i = (int) x; const float t = x - (float) i;
+        const float* p = mip.data() + (size_t) (level * frames + f) * kStride + (i & (N - 1));
+        return p[1] + t * (p[2] - p[1]);
+    }
+
 private:
     int frames = 1;
     std::vector<float> raw, mip;

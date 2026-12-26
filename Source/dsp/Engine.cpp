@@ -18,6 +18,21 @@ void Engine::reset()
     modWheel = bend = pressure = seqMod = 0;
     bendForUi = 0;
     pedal = false;
+    chanBend.fill (0); chanPress.fill (0); chanSlide.fill (0);
+}
+
+// Between two keys, as during a glide, the tuning is between theirs.
+float Engine::tuned (float pitch) const
+{
+    const float p = juce::jlimit (0.0f, 126.99f, pitch); const int i = (int) p; const float a = tuning[(size_t) i].load (std::memory_order_relaxed), b = tuning[(size_t) i + 1].load (std::memory_order_relaxed);
+    return pitch + a + (p - (float) i) * (b - a);
+}
+int Engine::limitFor (const Patch& p) const { return juce::jlimit (1, kMaxVoices, juce::jmin ((int) p.polyphony, prefs.voiceLimit.load (std::memory_order_relaxed))); }
+int Engine::preferred (const Patch& p) const
+{
+    int best = held[(size_t) numHeld - 1];
+    if (const int rule = (int) p.voicing.priority; rule != 0) for (int i = 0; i < numHeld; ++i) best = rule == 1 ? juce::jmax (best, held[(size_t) i]) : juce::jmin (best, held[(size_t) i]);
+    return best;
 }
 
 void Engine::allOff (bool kill)
@@ -35,7 +50,7 @@ void Engine::allOff (bool kill)
 void Engine::fitVoices (const Patch& p)
 {
     const bool mono = (int) p.voiceMode != 0;
-    const int limit = mono ? 1 : juce::jlimit (1, kMaxVoices, (int) p.polyphony);
+    const int limit = mono ? 1 : limitFor (p);
     auto rank = [] (const Voice& v) { return ! v.active ? 0.0 : (v.gate ? 1.0e15 : 1.0) + (double) v.age; };
     std::sort (voices.begin(), voices.end(), [&rank] (const Voice& a, const Voice& b) { return rank (a) > rank (b); });
     for (size_t i = (size_t) limit; i < voices.size(); ++i) voices[i] = Voice();
@@ -49,8 +64,15 @@ void Engine::release (Voice& v)
 
 void Engine::handleMidi (const juce::MidiMessage& m, const Patch& p)
 {
-    if (m.isNoteOn())                   noteOn (m.getNoteNumber(), m.getFloatVelocity(), p);
-    else if (m.isNoteOff())             noteOff (m.getNoteNumber(), p);
+    const bool mpe = prefs.mpe.load (std::memory_order_relaxed) != 0; const int from = mpe ? juce::jlimit (1, 16, m.getChannel()) : 1;
+    if (from > 1)                       // MPE, lower zone: channel 1 speaks for all notes, each other channel for its own
+    {
+        if (m.isPitchWheel())            { chanBend[(size_t) from] = (float) (m.getPitchWheelValue() - 8192) / 8192.0f; return; }
+        if (m.isChannelPressure())       { chanPress[(size_t) from] = (float) m.getChannelPressureValue() / 127.0f; return; }
+        if (m.isControllerOfType (74))   { chanSlide[(size_t) from] = (float) m.getControllerValue() / 127.0f; return; }
+    }
+    if (m.isNoteOn())                   noteOn (m.getNoteNumber(), m.getFloatVelocity(), p, from);
+    else if (m.isNoteOff())             noteOff (m.getNoteNumber(), p, from);
     else if (m.isPitchWheel())          { bend = (float) (m.getPitchWheelValue() - 8192) / 8192.0f; bendForUi.store (bend, std::memory_order_relaxed); }
     else if (m.isChannelPressure())     pressure = (float) m.getChannelPressureValue() / 127.0f;
     else if (m.isAftertouch())          pressure = (float) m.getAfterTouchValue() / 127.0f;
@@ -98,8 +120,9 @@ void Engine::startVoice (Voice& v, int note, float vel, float fromPitch, const P
     for (auto& e : v.env) e.noteOn();
 }
 
-void Engine::noteOn (int note, float vel, const Patch& p)
+void Engine::noteOn (int note, float vel, const Patch& p, int channel)
 {
+    const bool overlaps = numHeld > 0;
     for (int i = 0; i < numHeld; ++i)              // retriggered note moves to the top of the stack
         if (held[(size_t) i] == note)
         {
@@ -109,8 +132,11 @@ void Engine::noteOn (int note, float vel, const Patch& p)
         }
     if (numHeld < (int) held.size()) held[(size_t) numHeld++] = note;
 
-    const float from = (p.glide > 0.001f && lastNote >= 0) ? (float) lastNote : (float) note;
+    const bool slides = p.glide > 0.001f && (p.voicing.glideMode < 0.5f || overlaps);
+    const float from = (slides && lastNote >= 0) ? (float) lastNote : (float) note;
     const int mode = (int) p.voiceMode;
+    auto stretch = [&p] (float a, float b) { return p.voicing.glideType < 0.5f ? 1.0f : juce::jmax (0.02f, std::abs (a - b) / 12.0f); };
+    if (mode != 0 && preferred (p) != note && voices[0].active && voices[0].gate) return;        // a key with priority is still down
     lastNote = note;
 
     if (mode != 0)
@@ -122,39 +148,44 @@ void Engine::noteOn (int note, float vel, const Patch& p)
         if (mode == 2 && v.active && v.gate)      // legato: glide without retriggering
         {
             if (p.glide <= 0.001f) v.pitch = (float) note;
-            v.note = note;
+            v.slide = stretch (v.pitch, (float) note);
+            v.note = note; v.channel = channel;
             return;
         }
-        const float start = v.active && p.glide > 0.001f ? v.pitch : from;
+        const float start = v.active && slides ? v.pitch : from;
         startVoice (v, note, vel, start, p);
+        v.channel = channel; v.slide = stretch (start, (float) note);
         return;
     }
 
-    const int limit = juce::jlimit (1, kMaxVoices, (int) p.polyphony);
+    const int limit = limitFor (p), rule = (int) p.voicing.steal;
     Voice* target = nullptr;
     int active = 0;
     for (auto& v : voices)
     {
         if (v.active) ++active;
-        if (v.active && v.gate && v.note == note) target = &v;       // same key again: reuse its voice
+        if (! (v.active && v.gate && v.note == note && v.channel == channel)) continue;
+        if (p.voicing.alloc < 0.5f) target = &v;                     // same key again: reuse its voice
+        else release (v);                                            // or let it ring out under a new one
     }
     if (target == nullptr && active < limit)
         for (auto& v : voices)
             if (! v.active) { target = &v; break; }
     if (target == nullptr)                                           // steal: released and quiet first, then oldest
     {
-        double best = 1.0e30;
+        double best = 1.0e30; const Voice* bottom = nullptr;
+        if (rule == 2) for (auto& v : voices) if (v.active && v.gate && (bottom == nullptr || v.note < bottom->note)) bottom = &v;
         for (auto& v : voices)
         {
-            if (! v.active) continue;
-            const double score = v.gate ? 1.0e6 + (double) v.age : (double) v.env[0].level;
+            if (! v.active || (rule == 3 && v.gate) || (&v == bottom && active > 1)) continue;
+            const double score = rule == 1 ? (double) v.env[0].level : v.gate ? 1.0e6 + (double) v.age : (double) v.env[0].level;
             if (score < best) { best = score; target = &v; }
         }
     }
-    if (target != nullptr) startVoice (*target, note, vel, from, p);
+    if (target != nullptr) { startVoice (*target, note, vel, from, p); target->channel = channel; target->slide = stretch (from, (float) note); }
 }
 
-void Engine::noteOff (int note, const Patch& p)
+void Engine::noteOff (int note, const Patch& p, int channel)
 {
     for (int i = 0; i < numHeld; ++i)
         if (held[(size_t) i] == note)
@@ -171,9 +202,10 @@ void Engine::noteOff (int note, const Patch& p)
             if (voices[i].active && voices[i].gate && voices[i].note == note) { if (pedal) voices[i].sustained = true; else release (voices[i]); }
         if (v.active && v.gate && numHeld > 0)
         {
-            const int next = held[(size_t) numHeld - 1];
+            const int next = preferred (p);
             if (next != v.note)
             {
+                if (p.voicing.glideType > 0.5f) v.slide = juce::jmax (0.02f, std::abs (v.pitch - (float) next) / 12.0f);
                 v.note = lastNote = next;
                 if (p.glide <= 0.001f) v.pitch = (float) next;
                 if ((int) p.voiceMode == 1) for (auto& e : v.env) e.noteOn();
@@ -182,7 +214,7 @@ void Engine::noteOff (int note, const Patch& p)
         }
     }
     for (auto& v : voices)
-        if (v.active && v.gate && v.note == note)
+        if (v.active && v.gate && v.note == note && v.channel == channel)
         {
             if (pedal) v.sustained = true;
             else release (v);
@@ -211,21 +243,25 @@ void Engine::computeMods (const Voice* v, const Patch& p, float* dest, float* so
     src[9] = modWheel;
     src[10] = pressure;
     src[11] = bend;
+    if (v != nullptr && v->channel > 1) { src[9] = juce::jmin (1.0f, src[9] + chanSlide[(size_t) v->channel]); src[10] = juce::jmax (src[10], chanPress[(size_t) v->channel]); }
     for (int i = 0; i < 4; ++i) src[12 + i] = p.macro[i];
     src[16] = seqMod;
     src[18] = 1.0f;
     if (sources != nullptr) std::copy (src, src + kNumSources, sources);
 
     std::fill (dest, dest + kNumDests, 0.0f);
+    bool wheelUsed = false;
     for (const auto& s : p.mat)
     {
         const int from = (int) s.src, to = (int) s.dst, via = (int) s.via;
+        wheelUsed = wheelUsed || (to != 0 && from != 0 && (from == 9 || via == 9));
         if (from == 0 || to == 0) continue;
         float value = applyPolarity (src[from], from, (int) s.pol) * (via != 0 ? src[via] : 1.0f);
         const bool isPitch = to >= dPitch && to <= dPitch2;
         value *= isPitch ? s.amt * std::abs (s.amt) * 48.0f : s.amt;   // squared taper gives fine vibrato control
         dest[to] += value;
     }
+    if (! wheelUsed && modWheel > 0 && prefs.wheelVibrato.load (std::memory_order_relaxed) != 0) dest[dPitch] += 0.4f * modWheel * (float) std::sin (vibrato * juce::MathConstants<double>::twoPi);
 }
 
 void Engine::render (float* left, float* right, int numSamples, const Patch& p,
@@ -252,6 +288,8 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
             else freeCycles[i] += n * (l.sync > 0.5f ? bpm / (60.0 * beats) : (double) l.rate) / s;
         }
 
+        vibrato += 5.6 * n / s; vibrato -= std::floor (vibrato);
+
         const Voice* newest = nullptr;
         int count = 0;
         for (auto& v : voices)
@@ -267,6 +305,7 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
         float dest[kNumDests], sources[kNumSources];
         computeMods (newest, p, dest, sources);
         for (int i = 0; i < kNumSources; ++i) liveSrc[(size_t) i].store (sources[i], std::memory_order_relaxed);
+        if (newest != nullptr) sounding = tuned (newest->pitch) + bend * p.bend + dest[dPitch] + (newest->channel > 1 ? chanBend[(size_t) newest->channel] * (float) prefs.mpeBend.load (std::memory_order_relaxed) : 0.0f);
         dest[dOff] = newest != nullptr ? newest->env[1].level : 0.0f;           // spare slot: filter envelope, for the display
         for (int d = 0; d < kNumDests; ++d) live[(size_t) d].store (dest[d], std::memory_order_relaxed);
     }
@@ -297,16 +336,19 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         v.env[1].next();
         v.env[2].next();
     }
+    static constexpr float floors[] = { 0, 0.001f, 0.004f };                     // release tails can be cut short to save CPU
+    if (v.env[0].stage == Envelope::Release && v.env[0].level < floors[juce::jlimit (0, 2, prefs.tail.load (std::memory_order_relaxed))]) v.env[0].reset();
     if (v.env[0].stage == Envelope::Idle) { v = Voice(); return; }
 
     if (p.glide > 0.001f)
-        v.pitch += ((float) v.note - v.pitch) * (1.0f - std::exp (-dt * 5.0f / p.glide));
+        v.pitch += ((float) v.note - v.pitch) * (1.0f - std::exp (-dt * 5.0f / (p.glide * v.slide)));
     else
         v.pitch = (float) v.note;
 
     for (auto& d : v.drift) d += (rng.nextFloat() * 2.0f - 1.0f - d * 0.02f) * std::sqrt (dt) * 2.0f;
 
-    const float basePitch = v.pitch + bend * p.bend + mod[dPitch];
+    const float basePitch = tuned (v.pitch) + bend * p.bend + mod[dPitch] + (v.channel > 1 ? chanBend[(size_t) v.channel] * (float) prefs.mpeBend.load (std::memory_order_relaxed) : 0.0f);
+    const int unisonLimit = prefs.unisonLimit.load (std::memory_order_relaxed), curve = (int) p.voicing.uniCurve; const bool fan = p.voicing.uniStereo > 0.5f;
     const Wavetable* tables[2] = { &t1, &t2 };
     const float fmAmt = clamp01 (p.fm + mod[dFm]), ringAmt = clamp01 (p.ring + mod[dRing]);
     const bool sync = p.sync > 0.5f && p.osc[0].on > 0.5f;
@@ -316,7 +358,8 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     for (int o = 0; o < 2; ++o)
     {
         const auto& q = p.osc[o];
-        const float note = basePitch + mod[dPitch1 + o] + q.oct * 12.0f + q.semi + q.fine * 0.01f + v.drift[o] * p.analog * 0.12f;
+        const float keyed = q.track >= 1 ? basePitch : basePitch - (1 - q.track) * (tuned (v.pitch) - 60);        // at 0 every key plays middle C
+        const float note = keyed + mod[dPitch1 + o] + q.oct * 12.0f + q.semi + q.fine * 0.01f + v.drift[o] * p.analog * 0.12f;
         inc0[o] = juce::jlimit (1.0e-6f, 0.45f, 440.0f * semis (note - 69.0f) / sr);
         position[o] = clamp01 (q.pos + mod[dPos1 + o]) * (float) (tables[o]->numFrames() - 1);
     }
@@ -329,7 +372,9 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         if (o == 1 ? ! needOsc2 : p.osc[0].on < 0.5f) continue;
         const auto& q = p.osc[o];
         const auto& table = *tables[o];
-        const int uni = juce::jlimit (1, kMaxUnison, (int) q.uni);
+        const int uni = juce::jlimit (1, kMaxUnison, juce::jmin (unisonLimit, (int) q.uni));
+        const bool draft = (o == 0 ? prefs.draft1 : prefs.draft2).load (std::memory_order_relaxed) != 0;
+        auto look = [&table, draft] (int lv, float at, float ph) { return draft ? table.readDraft (lv, at, ph) : table.read (lv, at, ph); };
         const float det = clamp01 (q.detune + mod[dDetune] + mod[dDetune1 + o]);
         const float cents = det * det * 100.0f;
         const bool useFm = o == 0 && fmAmt > 0.0005f;
@@ -351,9 +396,9 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         for (int u = 0; u < uni; ++u)
         {
             const float x = uni == 1 ? 0.0f : 2.0f * (float) u / (float) (uni - 1) - 1.0f;
-            const float bent = x * (0.6f + 0.4f * std::abs (x));                 // uneven spacing avoids audible beating patterns
+            const float bent = curve == 0 ? x * (0.6f + 0.4f * std::abs (x)) : curve == 1 ? x : x * std::abs (x);      // uneven spacing avoids audible beating patterns
             inc[u] = inc0[o] * semis (bent * cents * 0.01f);
-            const float side = (u & 1) ? -x : x;                                 // alternate sides so pitch is balanced across the stereo field
+            const float side = fan ? x : (u & 1) ? -x : x;                                 // alternate sides so pitch is balanced across the stereo field
             const float a = (side * q.spread + 1.0f) * 0.25f * kPi;
             gl[u] = std::cos (a) * weight[u] * norm;
             gr[u] = std::sin (a) * weight[u] * norm;
@@ -374,7 +419,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
                     t = v.master / mInc;                                         // time since the reset, in samples
                     for (int u = 0; u < uni; ++u)
                     {
-                        const float s0 = table.read (level, position[1], wrap (v.phase[1][u] + inc[u] * (1.0f - t)));
+                        const float s0 = look (level, position[1], wrap (v.phase[1][u] + inc[u] * (1.0f - t)));
                         oldL += s0 * gl[u]; oldR += s0 * gr[u];
                         v.phase[1][u] = q.phase;
                     }
@@ -384,12 +429,12 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
                 {
                     if (t >= 0)
                     {
-                        const float s1 = table.read (level, position[1], wrap (v.phase[1][u]));
+                        const float s1 = look (level, position[1], wrap (v.phase[1][u]));
                         newL += s1 * gl[u]; newR += s1 * gr[u];
                         v.phase[1][u] = wrap (v.phase[1][u] + inc[u] * t);
                     }
                     else v.phase[1][u] = wrap (v.phase[1][u] + inc[u]);
-                    const float s2 = table.read (level, position[1], v.phase[1][u]);
+                    const float s2 = look (level, position[1], v.phase[1][u]);
                     l += s2 * gl[u]; r += s2 * gr[u];
                 }
                 if (t >= 0)
@@ -411,14 +456,14 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
                 if (useFm)
                     for (int i = 0; i < n; ++i)
                     {
-                        const float s0 = table.read (level, position[o], wrap (ph + fmBuf[i] * fmDepth));
+                        const float s0 = look (level, position[o], wrap (ph + fmBuf[i] * fmDepth));
                         bufL[o][i] += s0 * a; bufR[o][i] += s0 * b;
                         ph += step; if (ph >= 1.0f) ph -= 1.0f;
                     }
                 else
                     for (int i = 0; i < n; ++i)
                     {
-                        const float s0 = table.read (level, position[o], ph);
+                        const float s0 = look (level, position[o], ph);
                         bufL[o][i] += s0 * a; bufR[o][i] += s0 * b;
                         ph += step; if (ph >= 1.0f) ph -= 1.0f;
                     }
@@ -465,7 +510,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     for (int i = 0; i < n; ++i)
     {
         for (int k = 0; k < 5; ++k) ramp[k] += stepG[k];
-        float centre = 0;
+        float centre = 0, aside = 0;
         if (ramp[2] > 0 )
         {
             v.subPhase += subInc; if (v.subPhase >= 1.0f) v.subPhase -= 1.0f;
@@ -475,10 +520,15 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         if (ramp[3] > 0)
         {
             v.noiseState += noiseCoef * (rng.nextFloat() * 2.0f - 1.0f - v.noiseState);
+            if (p.voicing.noiseWidth > 0.001f)
+            {
+                v.noiseRight += noiseCoef * (rng.nextFloat() * 2.0f - 1.0f - v.noiseRight);
+                aside = ramp[3] * p.voicing.noiseWidth * (v.noiseRight - v.noiseState) * 0.8f;           // 0: the same noise on both sides, 1: two separate ones
+            }
             centre += ramp[3] * v.noiseState * 0.8f;
         }
         mixL[i] = bufL[0][i] * ramp[0] * panL[0] + bufL[1][i] * ramp[1] * panL[1] + centre * 0.7071f;
-        mixR[i] = bufR[0][i] * ramp[0] * panR[0] + bufR[1][i] * ramp[1] * panR[1] + centre * 0.7071f;
+        mixR[i] = bufR[0][i] * ramp[0] * panR[0] + bufR[1][i] * ramp[1] * panR[1] + centre * 0.7071f + aside * 0.7071f;
         ampRamp[i] = ramp[4] * ampEnv[i];
     }
 

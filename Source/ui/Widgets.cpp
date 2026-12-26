@@ -21,11 +21,32 @@ ModTarget ModTarget::forParam (const juce::String& id)
         { "f1_cutoff", { { dCut1, dCut12 }, 8 } },    { "f2_cutoff", { { dCut2, dCut12 }, 8 } },
         { "f1_res", { { dRes1, 0 }, 0 } },            { "f2_res", { { dRes2, 0 }, 0 } },   { "f1_drive", { { dDrive1, 0 }, 0 } },
         { "l1_rate", { { dLfo1, 0 }, 4 } },           { "l2_rate", { { dLfo2, 0 }, 4 } },
-        { "fx_dist_drive", { { dDist, 0 }, 0 } },     { "fx_flt_freq", { { dFxCut, 0 }, 8 } },
-        { "fx_dly_mix", { { dDelayMix, 0 }, 0 } },    { "fx_rev_mix", { { dRevMix, 0 }, 0 } }, { "fx_wid_width", { { dWidth, 0 }, 0 } },
+        { "core_x", { { dCoreX, 0 }, 0 } }, { "core_y", { { dCoreY, 0 }, 0 } }, { "core_amount", { { dCoreAmt, 0 }, 0 } }, { "core_tune", { { dCoreTune, 0 }, 0 } },
     };
     const auto it = map.find (id);
     return it == map.end() ? ModTarget() : it->second;
+}
+
+ModTarget ModTarget::forFx (int unit, int id, int control)
+{
+    const auto& t = fxType (id); const int letter = unitLetter (unit);
+    if (control == t.main) return { { dFxMain + letter, id == fxDist ? (int) dDist : id == fxFilter ? (int) dFxCut : id == fxWiden ? (int) dWidth : 0 }, id == fxFilter ? 8.0f : 0.0f };
+    if (control == t.mix)  return { { dFxMix + letter, id == fxDelay ? (int) dDelayMix : id == fxReverb ? (int) dRevMix : 0 }, 0 };
+    return {};
+}
+void Knob::beFx (int unit, int control)
+{
+    const int fx = ui.proc.fxIn (unit); const auto& c = fxType (fx).controls[(size_t) control];
+    target = ModTarget::forFx (unit, fx, control);
+    if (fx != unit) { general = &c; setDoubleClickReturnValue (true, c.to01 (c.def)); }
+    if (fx == fxDist && control >= Distortion::x1)
+    {
+        const int which = control - Distortion::x1; const auto& info = distInfo ((int) ui.proc.fxValue (unit, Distortion::type_));
+        readout = [this, unit, control, which] { return distExtraText ((int) ui.proc.fxValue (unit, Distortion::type_), which, ui.proc.fxValue (unit, control)); };
+        setDoubleClickReturnValue (true, info.def[which]);
+        setTooltip (info.help);
+    }
+    else setTooltip (helpFor (juce::String (fxType (fx).prefix) + c.id));
 }
 
 juce::String describeModulation (Processor& p, int source)
@@ -61,9 +82,29 @@ void Knob::resized()
 float Knob::modulated (float amount) const
 {
     const float v = param.getValue();
+    if (target.octaves > 0 && general != nullptr) return general->to01 (general->toReal (v) * std::exp2 (juce::jlimit (-12.0f, 12.0f, amount * target.octaves)));
     if (target.octaves > 0) return param.convertTo0to1 (param.convertFrom0to1 (v) * std::exp2 (juce::jlimit (-12.0f, 12.0f, amount * target.octaves)));
     if (id.endsWith ("_pan")) amount *= 0.5f;
     return juce::jlimit (0.0f, 1.0f, v + amount);
+}
+
+bool Knob::showsValue() const
+{
+    if (showValueAlways) return true;
+    const int rule = ui.proc.prefs->readouts.load();       // 0 under the mouse, 1 always, 2 only while turning, 3 never
+    return rule == 1 || (rule == 0 && isMouseOverOrDragging()) || (rule == 2 && isMouseButtonDown());
+}
+void Knob::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int rule = ui.proc.prefs->doubleClick.load();    // 0 reset, 1 type a value, 2 nothing
+    if (rule == 0) Slider::mouseDoubleClick (e); else if (rule == 1) typeValue();
+}
+void Knob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const int rule = ui.proc.prefs->wheel.load();          // 0 off, 1 normal, 2 fine
+    if (rule == 0) { Component::mouseWheelMove (e, w); return; }
+    auto d = w; if (rule == 2) { d.deltaX *= 0.15f; d.deltaY *= 0.15f; }
+    Slider::mouseWheelMove (e, d);
 }
 
 void Knob::tick()
@@ -89,18 +130,18 @@ void Knob::paint (juce::Graphics& g)
     auto r = getLocalBounds().toFloat();
     if (style == Bar) { paintBar (g, r); return; }
     const auto text = r.removeFromBottom (12);
-    const bool active = isMouseOverOrDragging() || showValueAlways;
+    const bool active = showsValue();
     if (style == Round) paintRound (g, r); else paintFader (g, r);
     if (entry != nullptr) return;
     if (labelPlate && caption.isNotEmpty())
     {
-        const float w = std::ceil (textWidth (learning ? "Move a CC" : active ? param.getCurrentValueAsText() : caption, 10)) + 7;
+        const float w = std::ceil (textWidth (learning ? "Move a CC" : active ? valueText() : caption, 10)) + 7;
         const auto p = juce::Rectangle<float> (std::round (text.getCentreX() - w * 0.5f), text.getY(), w, 12);
         g.setColour (screen); g.fillRect (p);
         bevel (g, p, false);
     }
     if (learning) drawText (g, "Move a CC", text, 10, ui.frame / 8 % 2 ? notice : labelPlate ? read : wellLabel);
-    else drawText (g, active ? param.getCurrentValueAsText() : caption, text, 10, labelPlate ? (active ? ice : read) : active ? wellValue : wellLabel);
+    else drawText (g, active ? valueText() : caption, text, 10, labelPlate ? (active ? ice : read) : active ? wellValue : wellLabel);
 }
 
 void Knob::paintRound (juce::Graphics& g, juce::Rectangle<float> r)
@@ -131,6 +172,7 @@ void Knob::paintBar (juce::Graphics& g, juce::Rectangle<float> r)
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu()) { showMenu(); return; }
+    if (style == Round) setMouseDragSensitivity (ui.proc.prefs->dragSpeed.load() == 0 ? 320 : ui.proc.prefs->dragSpeed.load() == 2 ? 95 : 170);
     Slider::mouseDown (e);
 }
 
@@ -139,7 +181,7 @@ void Knob::showMenu()
     juce::PopupMenu m, add, remove;
     m.addSectionHeader (param.getName (60));
     m.addItem ("Type a value", [this] { typeValue(); });
-    m.addItem ("Reset", [this] { param.beginChangeGesture(); param.setValueNotifyingHost (param.getDefaultValue()); param.endChangeGesture(); });
+    m.addItem ("Reset", [this] { param.beginChangeGesture(); param.setValueNotifyingHost (param.convertTo0to1 ((float) getDoubleClickReturnValue())); param.endChangeGesture(); });
     if (target.valid())
     {
         const auto sources = choices::sources();
@@ -168,7 +210,7 @@ void Knob::typeValue()
     entry->setFont (text (10, true));
     entry->setJustification (juce::Justification::centred);
     entry->setBounds (style == Bar ? getLocalBounds().withSizeKeepingCentre (90, 18) : getLocalBounds().removeFromBottom (18));
-    entry->setText (param.getCurrentValueAsText(), false);
+    entry->setText (valueText(), false);
     entry->selectAll();
     entry->grabKeyboardFocus();
     auto close = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<Knob> (this)] { if (safe != nullptr) { safe->entry.reset(); safe->repaint(); if (safe->ui.typingDone) safe->ui.typingDone(); } }); };
@@ -185,38 +227,54 @@ void Knob::typeValue()
 
 // ---------------------------------------------------------- Simple controls
 // JUCE gives a list box the keyboard when its menu closes. After a click it goes straight back to the host.
-void Choice::focusGained (FocusChangeType t)
+void MenuBox::focusGained (FocusChangeType t)
 {
     ComboBox::focusGained (t);
-    if (std::exchange (menuOpened, false)) juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<Choice> (this)] { if (safe != nullptr && safe->ui.typingDone) safe->ui.typingDone(); });
+    if (std::exchange (menuOpened, false)) juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MenuBox> (this)] { if (safe != nullptr && safe->ui.typingDone) safe->ui.typingDone(); });
 }
-Choice::Choice (Ui& u, const juce::String& id) : ui (u)
+Choice::Choice (Ui& u, const juce::String& id, const juce::StringArray& items) : MenuBox (u)
+{
+    auto& p = *u.proc.apvts.getParameter (id); const float last = (float) juce::jmax (1, items.size() - 1);
+    addItemList (items, 1);
+    attach (p, last);
+    setTitle (p.getName (60));
+}
+void Choice::attach (juce::RangedAudioParameter& p, float last)
+{
+    attachment = std::make_unique<juce::ParameterAttachment> (p, [this, last] (float v) { setSelectedItemIndex (juce::roundToInt (v * last), juce::dontSendNotification); });
+    onChange = [this, last] { attachment->setValueAsCompleteGesture ((float) getSelectedItemIndex() / last); };
+    attachment->sendInitialUpdate();
+}
+Choice::Choice (Ui& u, const juce::String& id) : MenuBox (u)
 {
     auto* p = dynamic_cast<juce::AudioParameterChoice*> (u.proc.apvts.getParameter (id));
     jassert (p != nullptr);
     // The long modulation lists are grouped. The order, and so the parameter, stays the same.
     using Heads = std::map<int, const char*>;
     const bool route = id.startsWith ("mx"), target = route && id.endsWith ("_dst");
-    const Heads heads = target ? Heads { { 1, "Oscillators" }, { dCut1, "Filters" }, { dAmp, "Amp and LFOs" }, { dDist, "Effects" } }
+    const Heads heads = target ? Heads { { 1, "Oscillators" }, { dCut1, "Filters" }, { dAmp, "Amp and LFOs" }, { dDist, "Every effect of a kind" }, { dFxMain, "One effects unit" }, { dCoreX, "Engine Core" } }
                       : route  ? Heads { { 1, "LFOs" }, { 4, "Envelopes" }, { 7, "Playing" }, { 12, "Macros" }, { 16, "Other" } } : Heads();
     for (int i = 0; i < p->choices.size(); ++i)
     {
-        if (target && i == dCut1) getRootMenu()->addColumnBreak();
+        if (target && (i == dCut1 || i == dFxMain)) getRootMenu()->addColumnBreak();
         if (const auto head = heads.find (i); head != heads.end()) addSectionHeading (head->second);
         addItem (p->choices[i], i + 1);
     }
-    setMouseClickGrabsKeyboardFocus (false);
     setTooltip (helpFor (id));
     setTitle (p->getName (60));
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (u.proc.apvts, id, *this);
+    attach (*p, 1);                                      // by item number: positions from 0 to 1 are not evenly spaced in lists that have grown
 }
 
 Toggle::Toggle (Ui& u, const juce::String& id, const juce::String& t) : ToggleButton (t)
 {
     setMouseClickGrabsKeyboardFocus (false);
+    attach (u, id);
+}
+void Toggle::attach (Ui& u, const juce::String& id)
+{
     setTooltip (helpFor (id));
     setTitle (u.proc.apvts.getParameter (id)->getName (60));
-    attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (u.proc.apvts, id, *this);
+    attachment.reset(); attachment = std::make_unique<juce::ButtonParameterAttachment> (*u.proc.apvts.getParameter (id), *this);
 }
 
 Segments::Segments (Ui& u, const juce::String& id, juce::StringArray n, bool drawShapes, int cols)
@@ -302,17 +360,18 @@ void TableDisplay::paint (juce::Graphics& g)
     {
         const juce::Graphics::ScopedSaveState state (g);
         g.reduceClipRegion (r.reduced (2).toNearestInt());
-        const int frames = table->numFrames(), shownFrames = juce::jmin (frames, 16);
-        const float skew = frames > 1 ? 26.0f : 0.0f, rise = frames > 1 ? r.getHeight() * 0.40f : 0.0f;
-        const float w = r.getWidth() - 12 - skew, amp = (r.getHeight() - rise - 10) * (frames > 1 ? 0.34f : 0.40f);
+        const int frames = table->numFrames(), detail = ui.proc.prefs->waveDetail.load(), shownFrames = juce::jmin (frames, 8 << detail), points = 48 << detail;
+        const bool flat = ui.proc.prefs->waveView.load() != 0;               // only the present wave, large
+        const float skew = frames > 1 && ! flat ? 26.0f : 0.0f, rise = frames > 1 && ! flat ? r.getHeight() * 0.40f : 0.0f;
+        const float w = r.getWidth() - 12 - skew, amp = (r.getHeight() - rise - 10) * (frames > 1 && ! flat ? 0.34f : 0.40f);
         auto wave = [&] (float framePos, float depthPos, juce::Colour c, bool front)
         {
             const float x0 = 6 + skew * depthPos, y0 = r.getBottom() - 6 - amp - rise * depthPos;
             juce::Path p;
-            for (int i = 0; i <= 96; ++i)
+            for (int i = 0; i <= points; ++i)
             {
-                const float v = juce::jlimit (-1.15f, 1.15f, table->read (4, framePos, juce::jmin (0.9999f, (float) i / 96.0f)));
-                const float x = x0 + w * (float) i / 96.0f, y = y0 - v * amp;
+                const float v = juce::jlimit (-1.15f, 1.15f, table->read (4, framePos, juce::jmin (0.9999f, (float) i / (float) points)));
+                const float x = x0 + w * (float) i / (float) points, y = y0 - v * amp;
                 if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
             }
             juce::Path f (p); f.lineTo (x0 + w, y0 + amp * 1.2f); f.lineTo (x0, y0 + amp * 1.2f); f.closeSubPath();
@@ -321,13 +380,13 @@ void TableDisplay::paint (juce::Graphics& g)
         };
         const float pos_ = juce::jmax (0.0f, shown);
         bool drawn = false;
-        for (int i = shownFrames - 1; i >= 0 && frames > 1; --i)
+        for (int i = shownFrames - 1; i >= 0 && frames > 1 && ! flat; --i)
         {
             const float t = (float) i / (float) (shownFrames - 1);
             if (! drawn && t <= pos_) { wave (pos_ * (float) (frames - 1), pos_, hot, true); drawn = true; }
             wave (t * (float) (frames - 1), t, volt.interpolatedWith (cobaltLo, t * 0.7f), false);
         }
-        if (! drawn || pos_ <= 0.001f) wave (pos_ * (float) (frames - 1), pos_, hot, true);
+        if (! drawn || pos_ <= 0.001f) wave (pos_ * (float) (frames - 1), flat ? 0.0f : pos_, hot, true);
         if (frames > 1)
             drawText (g, "FRM " + juce::String (juce::roundToInt (pos_ * (float) (frames - 1)) + 1).paddedLeft ('0', 3) + "/" + juce::String (frames).paddedLeft ('0', 3), r.reduced (5, 4), 10, ice, juce::Justification::topLeft);
     }

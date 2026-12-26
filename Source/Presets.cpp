@@ -16,6 +16,7 @@ namespace
             case Kind::FxChainKind: return { factory::chains, count (factory::chains) };
             case Kind::Seq:         return { factory::seqs, count (factory::seqs) };
             case Kind::FxUnit:      return { factory::units, count (factory::units) };
+            case Kind::Core:        return { factory::cores, count (factory::cores) };
             case Kind::Session:
             default:                return { nullptr, 0 };
         }
@@ -24,7 +25,9 @@ namespace
                                         "m1", "m2", "m3", "m4", "step", "rnd", "max" };
     const juce::StringArray destIds { "off", "pitch", "pitch1", "pitch2", "wave1", "wave2", "lvl1", "lvl2", "pan1", "pan2", "det", "det1", "det2",
                                       "fm", "ring", "sub", "noise", "cut1", "cut2", "cut", "res1", "res2", "drv", "amp", "pan", "lfo1", "lfo2",
-                                      "dist", "fxcut", "dly", "rev", "width" };
+                                      "dist", "fxcut", "dly", "rev", "width",
+                                      "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "amix", "bmix", "cmix", "dmix", "emix", "fmix", "gmix", "hmix", "imix", "jmix",      // FX A main .. FX J mix
+                                      "corex", "corey", "core", "coretune" };
     const juce::StringArray laneTokens { "on", "notes", "vel", "gate", "prob", "rat", "smod" };
 
     juce::String cleanName (const juce::String& s) { return juce::File::createLegalFileName (s.trim()).substring (0, 60); }
@@ -51,6 +54,16 @@ juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::Strin
     Patch dummy;
     forEachParam (dummy, [&] (const ParamDef& d, float&) { known.add (d.id); ranges.add ({ d.min, d.max }); });
 
+    // "b=dist" puts an effect in unit B, switches it on and sets its defaults. "b.drive=.4" then sets a control in real units.
+    std::array<int, kNumFx> holds; for (int i = 0; i < kNumFx; ++i) holds[(size_t) i] = kDefaultFxOrder[(size_t) i];
+    auto control = [&] (int letter, int c, float real)
+    {
+        const int id = holds[(size_t) letter]; const auto& q = fxType (id).controls[(size_t) c];
+        if (id == kDefaultFxOrder[(size_t) letter]) params.setProperty (juce::String (fxType (id).prefix) + q.id, real, nullptr);
+        else params.setProperty ("fx_" + juce::String::charToString ((juce::juce_wchar) ('a' + letter)) + "_c" + juce::String (c + 1), q.to01 (real), nullptr);
+    };
+    auto typeControls = [&] (int letter, int type) { for (int i = 0; i < 3; ++i) control (letter, 8 + i, distInfo (type).def[i]); };
+
     const juce::String body (def.body);
     for (const auto& token : juce::StringArray::fromTokens (body, " ", {}))
     {
@@ -61,6 +74,24 @@ juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::Strin
             const auto bits = juce::StringArray::fromTokens (val, ">:", {});
             const int s = sourceIds.indexOf (bits[0]), d = destIds.indexOf (bits[1]), v = bits.size() > 3 ? sourceIds.indexOf (bits[3]) : 0;
             if (s <= 0 || d <= 0 || v < 0 || std::abs (bits[2].getFloatValue()) > 1) complain (token); else route (s, d, bits[2].getFloatValue(), v);
+        }
+        else if (const int letter = key.isEmpty() ? -1 : key[0] - 'a'; (kind == Kind::Patch || kind == Kind::FxChainKind) && letter >= 0 && letter < kNumFx && (key.length() == 1 || key[1] == '.'))
+        {
+            auto& id = holds[(size_t) letter]; const auto k = "fx_" + key.substring (0, 1) + "_";
+            if (key.length() == 1)
+            {
+                id = val == "none" ? (int) fxEmpty : -1;
+                const juce::StringArray types { "dist", "eq", "flt", "cho", "fla", "pha", "dly", "rev", "cmp", "wid" }; if (id < 0) id = types.indexOf (val);
+                if (id < 0) { complain (token); id = kDefaultFxOrder[(size_t) letter]; continue; }
+                const bool home = id == kDefaultFxOrder[(size_t) letter];
+                params.setProperty (k + "type", id == fxEmpty ? 0 : id + 1, nullptr); if (id != fxEmpty) params.setProperty (home ? juce::String (fxType (id).prefix) + "on" : k + "on", 1, nullptr);
+                for (int c = 0; c < (int) fxType (id).controls.size(); ++c) control (letter, c, fxType (id).controls[(size_t) c].def);
+                if (id == fxDist) typeControls (letter, 0);
+                continue;
+            }
+            const int c = fxType (id).find (key.substring (2)); const float v = val.getFloatValue();
+            if (c < 0 || v < fxType (id).controls[(size_t) c].min || v > fxType (id).controls[(size_t) c].max) { complain (token); continue; }
+            control (letter, c, v); if (id == fxDist && c == 0) typeControls (letter, (int) v);
         }
         else if (key == "order") tree.setProperty ("fxOrder", val.replaceCharacter (',', ' '), nullptr);
         else if (const int lane = kind == Kind::Seq ? laneTokens.indexOf (key) : -1; lane >= 0)
@@ -77,6 +108,7 @@ juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::Strin
             const float v = val.getFloatValue();
             if (const auto r = ranges[known.indexOf (key)]; v < r.getStart() || v > r.getEnd()) complain (token + " is out of range");
             params.setProperty (key, v, nullptr);
+            if (key == "fx_dist_type" && (int) v > dtCrush) typeControls (0, (int) v);         // the newer types have controls of their own
         }
         else complain (token);
     }
@@ -101,6 +133,7 @@ juce::String PresetBank::extension (Kind k)
         case Kind::Osc:         return ".htosc";
         case Kind::FxChainKind: return ".htfx";
         case Kind::FxUnit:      return ".htunit";
+        case Kind::Core:        return ".htcore";
         case Kind::Seq:         return ".htseq";
         case Kind::Patch: case Kind::Session:
         default:                return ".htpatch";
@@ -118,7 +151,8 @@ juce::File PresetBank::folder (Kind k, const juce::String& unit)
     {
         case Kind::Osc:         return root.getChildFile ("Oscillators");
         case Kind::FxChainKind: return root.getChildFile ("Effect chains");
-        case Kind::FxUnit:      return root.getChildFile ("Effects").getChildFile (unit.trimCharactersAtEnd ("_"));
+        case Kind::FxUnit:      return root.getChildFile ("Effects").getChildFile (unit.upToFirstOccurrenceOf ("@", false, false).trimCharactersAtEnd ("_"));
+        case Kind::Core:        return root.getChildFile ("Engine Core");
         case Kind::Seq:         return root.getChildFile ("Sequences");
         case Kind::Patch: case Kind::Session:
         default:                return root.getChildFile ("Patches");
@@ -131,7 +165,7 @@ std::vector<PresetInfo> PresetBank::list (Kind kind, const juce::String& unit) c
     const auto [defs, n] = bank (kind);
     for (int i = 0; i < n; ++i)
     {
-        if (kind == Kind::FxUnit && unit != defs[i].category) continue;
+        if (kind == Kind::FxUnit && unit.upToFirstOccurrenceOf ("@", false, false) != defs[i].category) continue;
         PresetInfo p;
         p.name = defs[i].name;
         p.category = kind == Kind::FxUnit ? "Factory" : defs[i].category;
@@ -198,7 +232,7 @@ juce::Result PresetBank::save (Kind kind, const juce::String& rawName, const juc
     const auto file = dir.getChildFile (name + extension (kind));
     auto xml = tree.createXml();
     if (xml == nullptr || ! xml->writeTo (file)) return juce::Result::fail ("Could not write to " + dir.getFullPathName());
-    if (kind == Kind::Patch) proc.presetName = name;
+    if (kind == Kind::Patch) { proc.presetName = name; proc.markClean(); }
     return juce::Result::ok();
 }
 

@@ -435,7 +435,7 @@ void Look::drawCornerResizer (juce::Graphics& g, int w, int h, bool over, bool)
 }
 void Look::drawAlertBox (juce::Graphics& g, juce::AlertWindow& a, const juce::Rectangle<int>& textArea, juce::TextLayout& layout)
 {
-    window (g, a.getLocalBounds().toFloat().reduced (1), "Message");
+    window (g, a.getLocalBounds().toFloat().reduced (1), a.getComponentID().isEmpty() ? juce::String ("Message") : a.getComponentID());
     layout.draw (g, textArea.toFloat());
 }
 } // namespace ht::theme

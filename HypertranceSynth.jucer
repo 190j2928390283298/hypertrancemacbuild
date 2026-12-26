@@ -10,6 +10,9 @@
 <MAINGROUP id="Ht99Mg" name="Hypertrance Synth">
 <GROUP id="{F31BBDD1-0000-4000-8000-F31BBDD1B3E8}" name="Source">
 <FILE id="clcfmc" name="FactoryPresets.h" compile="0" resource="0" file="Source/FactoryPresets.h"/>
+<FILE id="hlmegb" name="FxSpec.h" compile="0" resource="0" file="Source/FxSpec.h"/>
+<FILE id="cehgma" name="Prefs.cpp" compile="1" resource="0" file="Source/Prefs.cpp"/>
+<FILE id="opompg" name="Prefs.h" compile="0" resource="0" file="Source/Prefs.h"/>
 <FILE id="dijjfn" name="IntroSound.cpp" compile="1" resource="0" file="Source/IntroSound.cpp"/>
 <FILE id="cciaja" name="IntroSound.h" compile="0" resource="0" file="Source/IntroSound.h"/>
 <FILE id="pkkejm" name="Params.h" compile="0" resource="0" file="Source/Params.h"/>
@@ -22,6 +25,9 @@
 <GROUP id="{A9BFCBD7-0000-4000-8000-A9BFCBD77AED}" name="dsp">
 <FILE id="nfeehg" name="Effects.cpp" compile="1" resource="0" file="Source/dsp/Effects.cpp"/>
 <FILE id="olkdlj" name="Effects.h" compile="0" resource="0" file="Source/dsp/Effects.h"/>
+<FILE id="mcphai" name="Distortion.cpp" compile="1" resource="0" file="Source/dsp/Distortion.cpp"/>
+<FILE id="npmdid" name="Core.cpp" compile="1" resource="0" file="Source/dsp/Core.cpp"/>
+<FILE id="cmmdbk" name="Core.h" compile="0" resource="0" file="Source/dsp/Core.h"/>
 <FILE id="coepbi" name="Engine.cpp" compile="1" resource="0" file="Source/dsp/Engine.cpp"/>
 <FILE id="gppobp" name="Engine.h" compile="0" resource="0" file="Source/dsp/Engine.h"/>
 <FILE id="pliijp" name="Primitives.h" compile="0" resource="0" file="Source/dsp/Primitives.h"/>
@@ -49,6 +55,10 @@
 <FILE id="gkcneg" name="Rope.h" compile="0" resource="0" file="Source/ui/Rope.h"/>
 <FILE id="nlidka" name="OscPage.cpp" compile="1" resource="0" file="Source/ui/OscPage.cpp"/>
 <FILE id="dbdhhd" name="OscPage.h" compile="0" resource="0" file="Source/ui/OscPage.h"/>
+<FILE id="hcpgec" name="CorePage.cpp" compile="1" resource="0" file="Source/ui/CorePage.cpp"/>
+<FILE id="bpgeoo" name="CorePage.h" compile="0" resource="0" file="Source/ui/CorePage.h"/>
+<FILE id="jlnefd" name="Settings.cpp" compile="1" resource="0" file="Source/ui/Settings.cpp"/>
+<FILE id="klpgje" name="Settings.h" compile="0" resource="0" file="Source/ui/Settings.h"/>
 <FILE id="bpphio" name="Overlays.cpp" compile="1" resource="0" file="Source/ui/Overlays.cpp"/>
 <FILE id="kbbema" name="Overlays.h" compile="0" resource="0" file="Source/ui/Overlays.h"/>
 <FILE id="mbibak" name="PluginEditor.cpp" compile="1" resource="0" file="Source/ui/PluginEditor.cpp"/>

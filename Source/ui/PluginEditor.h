@@ -1,6 +1,7 @@
-// Window: header, four tabs, footer with macros and keyboard, overlays and the intro.
+// Window: header, five tabs, footer with macros and keyboard, overlays and the intro.
 #pragma once
 #include <juce_dsp/juce_dsp.h>
+#include "CorePage.h"
 #include "FxPage.h"
 #include "HostKeys.h"
 #include "Intro.h"
@@ -8,6 +9,7 @@
 #include "OscPage.h"
 #include "Overlays.h"
 #include "SeqPage.h"
+#include "Settings.h"
 #include "Skin.h"
 
 namespace ht
@@ -89,7 +91,7 @@ private:
     Ui& ui;
     theme::Backdrop backdrop;
     std::function<void()> replay;
-    Action osc, fx, seq, matrix, previous, next, preset, save, undo, redo, random, init, options;
+    Action osc, core, fx, seq, matrix, previous, next, preset, save, undo, redo, random, init, options;
     Analyser analyser;
     int cpu = 0, voices = 0; float meter = 0;
     void tick() override;
@@ -115,7 +117,7 @@ private:
     void tick() override;
 };
 
-class Editor : public juce::AudioProcessorEditor
+class Editor : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     static constexpr int kWidth = 1240, kHeight = 812, kHeader = 64, kPage = 660, kFooter = 88;
@@ -123,6 +125,7 @@ public:
     ~Editor() override;
     void paint (juce::Graphics& g) override { g.fillAll (theme::ground); }
     void resized() override;
+    enum Tab { tabOsc, tabFx, tabSeq, tabMatrix, tabCore };
     void showTab (int);
     void playIntro();
     void openBrowser (Kind, const juce::String& unit = {});
@@ -136,6 +139,11 @@ public:
     void focusLost (FocusChangeType) override                   { focusMoved(); }
     void focusOfChildComponentChanged (FocusChangeType) override { focusMoved(); }
     MatrixPage& matrix() { return matrixPage; }
+    CorePage& core() { return corePage; }
+    void openSettings();                                  // or brings them to the front
+    void closeSettings();
+    SettingsWindow* settings() { return options.get(); }
+    int bottom() const { return proc.prefs->showFooter.load() != 0 ? kHeight : kHeight - kFooter; }        // height of the layout, with or without the keyboard
 private:
     Processor& proc;
     theme::Look look;
@@ -144,6 +152,7 @@ private:
     std::unique_ptr<Header> header;
     std::unique_ptr<Footer> footer;
     OscPage oscPage;
+    CorePage corePage;
     FxPage fxPage;
     SeqPage seqPage;
     MatrixPage matrixPage;
@@ -152,8 +161,13 @@ private:
     std::unique_ptr<motion::Collapse> collapse;          // and one that has just closed
     void present (std::unique_ptr<juce::Component>);
     std::unique_ptr<Intro> intro;
-    juce::TooltipWindow tooltips { this, 600 };
-    void showOptions();
+    struct Tips : juce::TooltipWindow { using TooltipWindow::TooltipWindow; bool wanted = true; juce::String getTipFor (juce::Component& c) override { return wanted ? TooltipWindow::getTipFor (c) : juce::String(); } };
+    Tips tooltips { this, 600 };
+    std::unique_ptr<SettingsWindow> options;
+    int seenPrefs = -1, tab = 0;
+    juce::Component::SafePointer<juce::AlertWindow> question;
+    void applyPrefs();
+    void timerCallback() override;
     bool standalone() const { return proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone; }
     bool writing() const;                                 // is a text box in use?
     void settleKeyboard();                                // nothing here needs the keys any more
