@@ -2,7 +2,7 @@
 
 <JUCERPROJECT id="Ht99Sy" name="Hypertrance Synth" projectType="audioplug" version="1.0.0"
               companyName="HypertranceSynth" bundleIdentifier="com.hypertrancesynth.synth"
-              pluginFormats="buildAU,buildStandalone,buildVST3" pluginCharacteristicsValue="pluginIsSynth,pluginWantsMidiIn"
+              pluginFormats="buildAU,buildStandalone,buildVST3" pluginCharacteristicsValue="pluginIsSynth,pluginWantsMidiIn,pluginEditorRequiresKeys"
               pluginName="Hypertrance Synth" pluginDesc="Wavetable synthesiser" pluginManufacturer="HypertranceSynth"
               pluginManufacturerCode="Hypr" pluginCode="Ht99" pluginAUMainType="'aumu'" pluginVST3Category="Instrument,Synth"
               cppLanguageStandard="20" displaySplashScreen="0" jucerFormatVersion="1"
@@ -35,10 +35,14 @@
 <FILE id="dakmij" name="Help.h" compile="0" resource="0" file="Source/ui/Help.h"/>
 <FILE id="palkfh" name="Intro.cpp" compile="1" resource="0" file="Source/ui/Intro.cpp"/>
 <FILE id="mmeppd" name="Intro.h" compile="0" resource="0" file="Source/ui/Intro.h"/>
+<FILE id="hkcppa" name="HostKeys.cpp" compile="1" resource="0" file="Source/ui/HostKeys.cpp"/>
+<FILE id="hkhdra" name="HostKeys.h" compile="0" resource="0" file="Source/ui/HostKeys.h"/>
 <FILE id="opbfel" name="Light.h" compile="0" resource="0" file="Source/ui/Light.h"/>
 <FILE id="fbigkl" name="Motion.cpp" compile="1" resource="0" file="Source/ui/Motion.cpp"/>
 <FILE id="kkfied" name="Motion.h" compile="0" resource="0" file="Source/ui/Motion.h"/>
 <FILE id="pcfpko" name="ReducedMotion.cpp" compile="1" resource="0" file="Source/ui/ReducedMotion.cpp"/>
+<FILE id="mxlcpp" name="MatrixList.cpp" compile="1" resource="0" file="Source/ui/MatrixList.cpp"/>
+<FILE id="mxlhdr" name="MatrixList.h" compile="0" resource="0" file="Source/ui/MatrixList.h"/>
 <FILE id="ikficd" name="MatrixPage.cpp" compile="1" resource="0" file="Source/ui/MatrixPage.cpp"/>
 <FILE id="dncpfi" name="MatrixPage.h" compile="0" resource="0" file="Source/ui/MatrixPage.h"/>
 <FILE id="gljhgk" name="Rope.cpp" compile="1" resource="0" file="Source/ui/Rope.cpp"/>

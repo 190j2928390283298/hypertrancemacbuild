@@ -280,6 +280,10 @@ juce::Typeface::Ptr Look::getTypefaceForFont (const juce::Font& f)
 void Look::drawComboBox (juce::Graphics& g, int w, int h, bool down, int, int, int, int, juce::ComboBox& box)
 {
     const juce::Rectangle<float> r (0, 0, (float) w, (float) h);
+    if (box.getProperties()["quiet"] && ! box.isMouseOver (true) && ! box.isPopupActive())                       // waiting in the background: only its place is marked
+    {
+        g.setColour (steel.withAlpha (0.35f)); g.drawRect (r, 1.0f); arrow (g, { r.getRight() - 7, r.getCentreY() }, 2, steel); return;
+    }
     auto& feel = motion::feel (box); const bool open = box.isPopupActive();
     const float over = feel.over (box.isMouseOver (true) || box.hasKeyboardFocus (true) || open), pressed = feel.down (down || open);      // stays pressed while its menu is open
     field (g, r, over);
@@ -406,6 +410,10 @@ void Look::fillTextEditorBackground (juce::Graphics& g, int w, int h, juce::Text
 }
 void Look::drawLabel (juce::Graphics& g, juce::Label& l)
 {
+    if (auto* box = dynamic_cast<juce::ComboBox*> (l.getParentComponent()); box != nullptr && box->getSelectedItemIndex() == 0 && box->getProperties().contains ("prompt"))
+    {
+        drawText (g, box->getProperties()["prompt"].toString(), l.getLocalBounds().toFloat().withTrimmedLeft (3), 10, box->getProperties()["quiet"] ? mute : read, juce::Justification::centredLeft); return;      // an empty row asks for something
+    }
     // List boxes show their choice in a label
     if (! assets().type.capitals || l.isBeingEdited() || dynamic_cast<juce::ComboBox*> (l.getParentComponent()) == nullptr) { LookAndFeel_V4::drawLabel (g, l); return; }
     drawText (g, l.getText(), l.getLocalBounds().toFloat().withTrimmedLeft (3), 10, l.findColour (juce::Label::textColourId), juce::Justification::centredLeft, true);

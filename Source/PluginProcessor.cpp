@@ -106,7 +106,6 @@ void Processor::prepareToPlay (double sampleRate, int maxBlock)
     soundChanged = false; dip = 1; dipHold = 0;
     lastOversampling = 0;
     freePpq = 0;
-    injected.reset (sampleRate);
     loadMeter.reset (sampleRate, maxBlock);
 }
 
@@ -196,7 +195,8 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
         }
     bpmForUi.store (bpm, std::memory_order_relaxed);
 
-    injected.removeNextBlockOfMessages (midi, total);
+    if (const int v = wheelBend.exchange (-1); v >= 0) midi.addEvent (juce::MidiMessage::pitchWheel (1, v), 0);
+    if (const int v = wheelMod.exchange (-1); v >= 0)  midi.addEvent (juce::MidiMessage::controllerEvent (1, 1, v), 0);
     keyboard.processNextMidiBuffer (midi, 0, total, true);
     handleLearn (midi);
     for (auto& b : binds) if (! b.smooth) *b.target = b.source->load (std::memory_order_relaxed);
@@ -688,9 +688,27 @@ bool Processor::redo()
 }
 
 // Knob and menu edits arrive here as gestures; host automation does not, so it never fills the undo history.
-void Processor::audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int)
+void Processor::audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int parameter)
 {
-    if (juce::MessageManager::existsAndIsCurrentThread()) beginEdit();
+    if (! juce::MessageManager::existsAndIsCurrentThread()) return;
+    beginEdit();
+    if (const int i = routeEndedBy (parameter); i >= 0) routeWasActive = routeParams[i][0]->load() > 0 && routeParams[i][2]->load() > 0;
+}
+
+// Picking a source and a target by hand completes a route. At an amount of 0 it would do nothing, so it starts at
+// 25%, as a new cable does. Part of the same undo step. Presets, automation and MIDI learn never come this way.
+void Processor::audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int parameter)
+{
+    if (! juce::MessageManager::existsAndIsCurrentThread()) return;
+    const int i = routeEndedBy (parameter);
+    if (i < 0 || routeWasActive || routeParams[i][0]->load() <= 0 || routeParams[i][2]->load() <= 0) return;
+    if (std::abs (routeParams[i][4]->load()) < 1.0e-4f) setValue ("mx" + juce::String (i + 1) + "_amt", 0.25f);
+}
+int Processor::routeEndedBy (int parameter) const
+{
+    auto* q = dynamic_cast<const juce::AudioProcessorParameterWithID*> (getParameters()[parameter]);
+    if (q == nullptr || ! q->paramID.startsWith ("mx") || ! (q->paramID.endsWith ("_src") || q->paramID.endsWith ("_dst"))) return -1;
+    return juce::jlimit (0, kNumMatrix - 1, q->paramID.substring (2).getIntValue() - 1);
 }
 
 // -------------------------------------------------------------- MIDI learn

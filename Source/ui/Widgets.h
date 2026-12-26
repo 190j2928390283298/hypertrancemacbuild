@@ -16,6 +16,9 @@ struct Ui : private juce::Timer
     std::function<void (Kind, juce::String unit)> openBrowser;
     std::function<void (int osc)> openTableEditor;
     std::function<void (int dest)> openMatrix;           // shows what is patched to a destination
+    std::function<void()> typingDone;                    // a text box has closed: the keyboard goes back to where it was
+    std::function<void (bool)> playFromKeyboard;         // switches notes from the computer keyboard on or off
+    bool keysOn = false, keysLive = false;               // is that switched on, and is this window getting the keys right now?
     juce::ListenerList<struct Ticking> tickers;          // called 30 times a second
     int frame = 0;
 private:
@@ -43,7 +46,7 @@ struct ModTarget
 class Knob : public juce::Slider, private Ticking
 {
 public:
-    enum Style { Round, Fader };
+    enum Style { Round, Fader, Bar };                    // Bar: a wide horizontal fader without a caption
     Knob (Ui&, const juce::String& paramId, const juce::String& caption, Style = Round);
     ~Knob() override;
     void paint (juce::Graphics&) override;
@@ -71,13 +74,19 @@ private:
     float modulated (float amount) const;                // 0..1 travel after adding a modulation amount
     void paintRound (juce::Graphics&, juce::Rectangle<float>);
     void paintFader (juce::Graphics&, juce::Rectangle<float>);
+    void paintBar (juce::Graphics&, juce::Rectangle<float>);
 };
 
 class Choice : public juce::ComboBox
 {
 public:
     Choice (Ui&, const juce::String& id);
+    void showPopup() override                    { menuOpened = ! hasKeyboardFocus (true); ComboBox::showPopup(); }
+    void focusGained (FocusChangeType) override;
+    void mouseEnter (const juce::MouseEvent& e) override { ComboBox::mouseEnter (e); repaint(); }
+    void mouseExit (const juce::MouseEvent& e) override  { ComboBox::mouseExit (e); repaint(); }
 private:
+    Ui& ui; bool menuOpened = false;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> attachment;
 };
 

@@ -16,6 +16,7 @@ void Engine::reset()
     numHeld = 0;
     lastNote = -1;
     modWheel = bend = pressure = seqMod = 0;
+    bendForUi = 0;
     pedal = false;
 }
 
@@ -50,7 +51,7 @@ void Engine::handleMidi (const juce::MidiMessage& m, const Patch& p)
 {
     if (m.isNoteOn())                   noteOn (m.getNoteNumber(), m.getFloatVelocity(), p);
     else if (m.isNoteOff())             noteOff (m.getNoteNumber(), p);
-    else if (m.isPitchWheel())          bend = (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+    else if (m.isPitchWheel())          { bend = (float) (m.getPitchWheelValue() - 8192) / 8192.0f; bendForUi.store (bend, std::memory_order_relaxed); }
     else if (m.isChannelPressure())     pressure = (float) m.getChannelPressureValue() / 127.0f;
     else if (m.isAftertouch())          pressure = (float) m.getAfterTouchValue() / 127.0f;
     else if (m.isAllSoundOff())         allOff (true);

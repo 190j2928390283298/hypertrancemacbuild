@@ -303,6 +303,38 @@ void Skin::fader (juce::Graphics& g, juce::Rectangle<float> r, const FaderState&
     g.setColour (volt.interpolatedWith (juce::Colours::white, s.over)); g.fillRect (f.getX() + 1, vy, f.getWidth() - 2, 1.0f);
 }
 
+void Skin::bar (juce::Graphics& g, juce::Rectangle<float> r, const FaderState& s) const
+{
+    const float cy = std::floor (r.getCentreY()), thumbW = 12, left = r.getX() + thumbW * 0.5f + 2, right = r.getRight() - thumbW * 0.5f - 2;
+    auto x = [&] (float t) { return std::round (left + (right - left) * t); };
+    const float reach = juce::jmin (10.0f, r.getHeight() * 0.5f - 1);
+    for (int i = 0; i <= 20; ++i)
+    {
+        const float half = i == 10 ? reach : i % 5 == 0 ? reach - 2 : reach - 5;
+        g.setColour (i == 10 ? ice.withAlpha (0.8f) : steel.withAlpha (i % 5 == 0 ? 0.9f : 0.45f)); g.fillRect (x ((float) i * 0.05f), cy - half, 1.0f, half * 2);
+    }
+    const juce::Rectangle<float> slot (left - 5, cy - 4, right - left + 11, 8);
+    g.setColour (juce::Colours::black); g.fillRect (slot);
+    bevel (g, slot, false, 1);
+    const float zx = x (s.bipolar ? 0.5f : 0.0f), vx = x (s.value);
+    g.setColour (s.bipolar || s.isDepth ? violet : volt);
+    for (float k = juce::jmin (vx, zx); k < juce::jmax (vx, zx); k += 3) g.fillRect (k, cy - 2, 2.0f, 4.0f);
+    g.setColour (ice); g.fillRect (zx, cy - 3, 1.0f, 6.0f);
+    const float th = juce::jmin (20.0f, r.getHeight() - 4);
+    const juce::Rectangle<float> t (vx - thumbW * 0.5f, std::round (cy - th * 0.5f), thumbW, th);
+    g.setColour (juce::Colours::black.withAlpha (0.6f)); g.fillRect (t.translated (2, 2));
+    g.setColour (juce::Colours::black); g.fillRect (t);
+    const auto f = t.reduced (1);
+    juce::ColourGradient m (juce::Colours::white, f.getX(), 0, juce::Colour (0xff55617a), f.getRight(), 0, false);
+    m.addColour (0.36, juce::Colour (0xffb4c0d2)); m.addColour (0.44, juce::Colour (0xff4a5670)); m.addColour (0.56, juce::Colour (0xff7a88a2)); m.addColour (0.62, juce::Colour (0xffd9e4f2));
+    g.setGradientFill (m); g.fillRect (f);
+    bevel (g, f, true, 1);
+    g.setColour (juce::Colour (0xff05070c)); g.fillRect (vx - 1, f.getY() + 1, 2.0f, f.getHeight() - 2);
+    light::glint (g, light::box (f), 0.15f + 0.70f * s.value, 9, juce::Colours::white, 0.45f * s.over + 0.40f * s.held);
+    light::wash (g, light::box (f.reduced (4, 0)), violet, 0.30f * s.held);
+    g.setColour (volt.interpolatedWith (juce::Colours::white, s.over)); g.fillRect (vx, f.getY() + 1, 1.0f, f.getHeight() - 2);
+}
+
 // Chrome: hard white reflections that slide, cobalt light from the collar
 void Skin::knobLight (juce::Graphics& g, juce::Point<float> c, float r, const KnobState& s) const
 {
@@ -444,10 +476,12 @@ void Skin::header (juce::Graphics& g, juce::Rectangle<float> all) const
 void Skin::footer (juce::Graphics& g, juce::Rectangle<float> all) const
 {
     metal (g, all, gunHi, gunLo, 1.0f); bevel (g, all, true, 2);
-    well (g, { 6, 5, 66, 78 });
-    for (int i = 0; i < 4; ++i) { well (g, { 77 + (float) i * 84, 5, 83, 78 }); g.setColour (screen); g.fillRect (80 + (float) i * 84, 69.0f, 77.0f, 12.0f); }
-    g.setColour (juce::Colours::black); g.fillRect (420, 5, 810, 78);
-    bevel (g, { 420, 5, 810, 78 }, false, 2);
+    well (g, { 6, 5, 112, 78 });
+    lcd (g, { 38, 10, 47, 68 });
+    for (int i = 0; i < 4; ++i) { well (g, { 123 + (float) i * 84, 5, 83, 78 }); g.setColour (screen); g.fillRect (126 + (float) i * 84, 69.0f, 77.0f, 12.0f); }
+    well (g, { 461, 5, 58, 78 });
+    g.setColour (juce::Colours::black); g.fillRect (522, 5, 708, 78);
+    bevel (g, { 522, 5, 708, 78 }, false, 2);
 }
 
 void Skin::dialog (juce::Graphics& g, juce::Rectangle<float> r, const juce::String& title) const

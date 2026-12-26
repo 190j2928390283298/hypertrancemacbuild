@@ -26,6 +26,8 @@ Leave out `JUCE_PATH` and CMake downloads JUCE itself. The plugin lands in `buil
 
 `.github/workflows/build-mac.yml` builds the plugin on one of GitHub's Macs, for both Apple silicon and Intel. Put the contents of this folder in a GitHub repository, open the **Actions** tab, choose **Build for Mac** and press **Run workflow**. When it finishes, the download is under **Artifacts**, with instructions for installing it.
 
+GitHub is sometimes short of Macs. `codemagic.yaml` does the same on codemagic.io, straight from the same repository, and also runs Apple's Audio Unit check.
+
 ### Install
 
 Copy `Hypertrance Synth.vst3` to:
@@ -41,18 +43,32 @@ Then rescan plugins in your DAW.
 | --- | --- |
 | Set an exact value | Right-click a knob, then **Type a value** |
 | Reset a control | Double-click it |
-| Modulate something | On the **Matrix** tab, drag a cable from an output socket to an input socket |
-| Modulate a knob without leaving the page | Right-click it, then **Modulate with**. **Show in Matrix** jumps to its cables |
+| Modulate something | On the **Matrix** tab, choose a source and a target on a free row, then drag the amount |
+| Modulate a knob without leaving the page | Right-click it, then **Modulate with**. **Show in Matrix** jumps to its rows |
 | Assign a hardware knob | Right-click, then **MIDI learn**, and move the hardware control |
 | Import a wavetable | Drop a WAV on an oscillator display, or press **Edit** |
 | Reorder effects | Drag a window by its title bar |
 | Send a pattern to the DAW | Drag **Drag MIDI to DAW** onto a track |
+| Play notes from the computer keyboard | Switch on **Type to play**, left of the piano. A to ; are the white keys, W to P the black ones |
+| Bend by an exact amount | Watch the number beside the pitch wheel, in semitones. Hold Shift while dragging for fine control |
 | Replay the intro | Click the HYPERTRANCE logo |
 | Turn the intro or its sound off | **Options** |
 
 The lit ring around a knob shows its value. A second colour (violet) shows how far modulation can move it, and the brightest mark shows where it is now.
 
-### Patching on the Matrix tab
+### The computer keyboard
+
+The keyboard belongs to your DAW. Clicking knobs, buttons, menus or the piano never takes it, so shortcuts and your DAW's own virtual keyboard keep working. Only these use keys, and only after you click them: text boxes, the preset list (arrow keys), an open panel (Escape) and the cables (Delete and arrow keys). Any key they do not use goes on to the DAW.
+
+**Type to play** is off by default in a DAW and on in the standalone app. While it is on, click the plugin window to play. The choice is remembered.
+
+### The Matrix tab
+
+Each row is one route: a source, an amount and a target. **Direction** switches between swinging both ways around the knob and pushing one way only. **Scaled by** lets a second source, such as the mod wheel, turn the route up and down. **Clear** empties the row. A new route starts at 25%.
+
+The same sixteen routes are on the **Oscillators** tab, as the router. **Cables**, at the top right, shows them as patch cables. The plugin remembers which view you use.
+
+### Patching with cables
 
 | To do this | Do this |
 | --- | --- |
@@ -105,6 +121,7 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/Params.h` | Every parameter: ID, name, range, default |
 | `Source/dsp/` | Audio engine. No interface code |
 | `Source/PluginProcessor.*` | Host connection, saved state, undo, MIDI learn |
+| `Source/ui/HostKeys.*` | Gives the computer keyboard back to the DAW |
 | `Source/Routing.*` | Connecting, moving and removing modulation routes. Every view uses it |
 | `Source/Presets.*`, `FactoryPresets.h` | Preset files, the built-in sounds and the built-in patterns |
 | `Source/IntroSound.*` | Intro sound effects, generated in code |

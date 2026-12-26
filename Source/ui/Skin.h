@@ -37,6 +37,7 @@ public:
     void pane (juce::Graphics&, Pane, juce::Rectangle<float>, int index) const;
     void knob (juce::Graphics&, juce::Point<float> centre, float diameter, const KnobState&) const;
     void fader (juce::Graphics&, juce::Rectangle<float>, const FaderState&) const;
+    void bar (juce::Graphics&, juce::Rectangle<float>, const FaderState&) const;                            // a fader lying down
     void wheel (juce::Graphics&, juce::Rectangle<float>, float value) const;
     void whiteKey (juce::Graphics&, juce::Rectangle<float>, bool down, bool over, const juce::String& name) const;
     void blackKey (juce::Graphics&, juce::Rectangle<float>, bool down, bool over) const;

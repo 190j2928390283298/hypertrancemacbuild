@@ -40,6 +40,7 @@ public:
     float liveMod (int dest) const { return live[(size_t) dest].load (std::memory_order_relaxed); }
     float liveSource (int source) const { return liveSrc[(size_t) source].load (std::memory_order_relaxed); }
     int activeVoices() const       { return voiceCount.load(); }
+    float pitchBend() const        { return bendForUi.load (std::memory_order_relaxed); }        // -1..1
 
 private:
     float sr = 44100;
@@ -53,6 +54,7 @@ private:
     std::array<std::atomic<float>, kNumDests> live {};
     std::array<std::atomic<float>, kNumSources> liveSrc {};
     std::atomic<int> voiceCount { 0 };
+    std::atomic<float> bendForUi { 0 };
     juce::Random rng { 0x5eed };
 
     void noteOn (int note, float vel, const Patch&);

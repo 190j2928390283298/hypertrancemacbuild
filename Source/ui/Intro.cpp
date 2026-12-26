@@ -209,8 +209,7 @@ void Intro::draw (juce::Graphics& g, float W, float H, double t)
 Intro::Intro (std::function<void()> skipFn, std::function<void()> doneFn)
     : onSkip (std::move (skipFn)), onFinished (std::move (doneFn)), vblank (this, [this] { advance(); })
 {
-    setWantsKeyboardFocus (true);
-    setTitle ("Intro animation. Press any key to skip.");
+    setTitle ("Intro animation. Click to skip.");
 }
 void Intro::advance()
 {

@@ -839,7 +839,7 @@ void RouterPanel::mouseDown (const juce::MouseEvent& e)
 
 void RouterPanel::tick()
 {
-    if (const auto* page = getParentComponent(); page == nullptr || ! page->isVisible()) return;
+    if (const auto* page = getParentComponent(); page == nullptr || ! page->isVisible() || ! isVisible()) return;
     for (int i = 0; i < kNumMatrix; ++i)
     {
         auto& q = slot[i];
@@ -885,10 +885,26 @@ void RouterPanel::paint (juce::Graphics& g)
 }
 
 // -------------------------------------------------------------------- Page
-MatrixPage::MatrixPage (Ui& u) : bay (u, selection), router (u, selection)
+MatrixPage::MatrixPage (Ui& u) : list (u, selection), bay (u, selection), router (u, selection), ui (u),
+    listView ("List", "Show the routes as rows with menus.", [this] { showCables (false); }), cableView ("Cables", "Show the same routes as patch cables.", [this] { showCables (true); })
 {
-    addAndMakeVisible (bay); addAndMakeVisible (router);
-    selection.changed = [this] { bay.selectionChanged(); router.selectionChanged(); };
+    for (juce::Component* c : { (juce::Component*) &list, (juce::Component*) &bay, (juce::Component*) &router }) addChildComponent (c);
+    addAndMakeVisible (listView); addAndMakeVisible (cableView);
+    selection.changed = [this] { list.selectionChanged(); bay.selectionChanged(); router.selectionChanged(); };
+    router.setMouseClickGrabsKeyboardFocus (false);
+    showCables (ui.proc.settings().getValue ("matrixView") == "cables");
 }
-void MatrixPage::resized() { bay.setBounds (0, 0, 1240, 419); router.setBounds (4, 421, 1232, 235); }
+void MatrixPage::resized()
+{
+    list.setBounds (0, 0, 1240, 660); bay.setBounds (0, 0, 1240, 419); router.setBounds (4, 421, 1232, 235);
+    listView.setBounds (1122, 5, 46, 14); cableView.setBounds (1169, 5, 60, 14);
+}
+void MatrixPage::showCables (bool cables)
+{
+    list.setVisible (! cables); bay.setVisible (cables); router.setVisible (cables);
+    listView.setToggleState (! cables, juce::dontSendNotification); cableView.setToggleState (cables, juce::dontSendNotification);
+    ui.proc.settings().setValue ("matrixView", cables ? "cables" : "list");
+    wake();
+}
+void MatrixPage::focusDestination (int dest) { if (bay.isVisible()) bay.focusDestination (dest); else list.focusDestination (dest); }
 } // namespace ht

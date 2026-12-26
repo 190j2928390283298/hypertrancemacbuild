@@ -10,15 +10,63 @@ using namespace theme;
 void Wheel::send (float v)
 {
     value = juce::jlimit (0.0f, 1.0f, v);
-    proc.injectMidi (pitch ? juce::MidiMessage::pitchWheel (1, juce::jlimit (0, 16383, juce::roundToInt (value * 16384)))
-                           : juce::MidiMessage::controllerEvent (1, 1, juce::roundToInt (value * 127)));
+    if (pitch) proc.movePitchWheel (juce::roundToInt (value * 16384)); else proc.moveModWheel (juce::roundToInt (value * 127));
     repaint();
+    if (moved) moved();
 }
+void Wheel::mouseDrag (const juce::MouseEvent& e)
+{
+    const float travel = (lastY - e.position.y) / (float) juce::jmax (1, getHeight());
+    lastY = e.position.y;
+    send (e.mods.isShiftDown() ? value + travel * 0.1f : fine ? value + travel : 1.0f - e.position.y / (float) juce::jmax (1, getHeight()));
+    fine = e.mods.isShiftDown() || (fine && std::abs (value - (1.0f - e.position.y / (float) juce::jmax (1, getHeight()))) > 0.02f);     // no jump when Shift is let go
+}
+void Wheel::follow()
+{
+    // Only a change the engine reports is news. Just after our own wheel is let go, it is still catching up with that.
+    if (! pitch || (! isMouseButtonDown() && juce::Time::getMillisecondCounter() - let < 250)) return;
+    const float now = proc.pitchBend(); const bool news = ! juce::exactlyEqual (std::exchange (heard, now), now);
+    if (isMouseButtonDown() || ! news) return;
+    value = 0.5f + 0.5f * now; repaint();
+}
+// Worked out from the MIDI value that is sent, so it is what the synth really does with it
+float Wheel::bend() const { return (float) (juce::jlimit (0, 16383, juce::roundToInt (value * 16384)) - 8192) / 8192.0f; }
 void Wheel::paint (juce::Graphics& g)
 {
     auto& feel = motion::feel (*this); const auto r = getLocalBounds().toFloat();
     skin().wheel (g, r, feel.follow (value, isMouseButtonDown()));
     light::glint (g, light::box (r.reduced (3)), 0.5f, r.getWidth() * 1.6f, juce::Colours::white, 0.16f * feel.over (isMouseOverOrDragging()) + 0.12f * feel.down (isMouseButtonDown()));
+}
+
+// ----------------------------------------------------------- Bend readout
+BendReadout::BendReadout (Ui& u, Wheel& w) : Ticking (u), ui (u), wheel (w)
+{
+    setTooltip ("How far the wheel is bending the pitch, in semitones. 0.50 is half a semitone, or 50 cents. Set the furthest it can go with Bend on the Oscillators tab.");
+    wheel.moved = [this] { tick(); };
+}
+float BendReadout::semitones() const { return wheel.bend() * ui.proc.value ("bend"); }
+juce::String BendReadout::text (float st)
+{
+    const int cents = juce::roundToInt (st * 100);
+    return (cents > 0 ? "+" : cents < 0 ? "-" : "") + juce::String (std::abs (cents) / 100) + "." + juce::String (std::abs (cents) % 100).paddedLeft ('0', 2);
+}
+void BendReadout::tick()
+{
+    wheel.follow();
+    const float now = semitones(); const int range = (int) ui.proc.value ("bend");
+    if (range != shownRange || std::abs (now - shown) > 0.0005f) { shown = now; shownRange = range; repaint(); }
+}
+void BendReadout::paint (juce::Graphics& g)
+{
+    const float w = (float) getWidth(), h = (float) getHeight(); const int cents = juce::roundToInt (shown * 100);
+    auto line = [&] (const juce::String& s, float y, juce::Colour c, bool bold = false) { drawText (g, s, { 0, y, w, 12 }, 10, c, juce::Justification::centred, bold); };
+    const auto sign = [&] (bool up, float y) { arrow (g, { std::floor (w * 0.5f), y }, up ? 0 : 2, (up ? cents > 0 : cents < 0) ? hot : unlit); };
+    sign (true, 8);
+    line (text (shown), 19, cents == 0 ? read : hot, true);
+    line ("semi", 31, faint);
+    sign (false, h - 23);
+    line (cents == 0 ? "Centre" : "Max " + juce::String (shownRange), h - 15, cents == 0 ? ice : faint);
+    glass (g, { 0, 0, w, h });
 }
 
 // --------------------------------------------------------------- Analyser
@@ -61,6 +109,14 @@ void Analyser::paint (juce::Graphics& g)
 }
 
 // --------------------------------------------------------------- Keyboard
+Keyboard::Keyboard (juce::MidiKeyboardState& s, Orientation o) : MidiKeyboardComponent (s, o) { setWantsKeyboardFocus (false); setTyping (false); }
+void Keyboard::setTyping (bool on)
+{
+    clearKeyMappings();                                   // also stops the notes that are down
+    typing = on;
+    if (on) for (int i = 0; i < 16; ++i) setKeyPressForNote ({ "awsedftgyhujkolp"[i], 0, 0 }, i);
+    if (on) setKeyPressForNote ({ ';', 0, 0 }, 16);
+}
 template <typename Draw>
 static void glow (juce::Graphics& g, juce::Rectangle<float> r, float lamp, Draw&& draw)
 {
@@ -84,7 +140,7 @@ void Keyboard::drawBlackNote (int note, juce::Graphics& g, juce::Rectangle<float
 // ----------------------------------------------------------------- Header
 Header::Header (Ui& u, std::function<void (int)> showTab, std::function<void()> replayIntro, std::function<void()> showOptions)
     : Ticking (u), ui (u), replay (std::move (replayIntro)),
-      osc ("Oscillators", "", [showTab] { showTab (0); }), fx ("Effects", "", [showTab] { showTab (1); }), seq ("Sequencer", "", [showTab] { showTab (2); }), matrix ("Matrix", "Patch modulation with cables.", [showTab] { showTab (3); }),
+      osc ("Oscillators", "", [showTab] { showTab (0); }), fx ("Effects", "", [showTab] { showTab (1); }), seq ("Sequencer", "", [showTab] { showTab (2); }), matrix ("Matrix", "Choose what moves what.", [showTab] { showTab (3); }),
       previous ("<", "Previous patch.", [this] { ui.bank.step (-1); }), next (">", "Next patch.", [this] { ui.bank.step (1); }),
       preset ("", "Browse patches.", [this] { ui.openBrowser (Kind::Patch, {}); }),
       save ("Save", "Save this patch under a new name.", [this] { ui.openBrowser (Kind::Patch, {}); }),
@@ -138,9 +194,13 @@ void Header::paint (juce::Graphics& g)
 }
 
 // ----------------------------------------------------------------- Footer
-Footer::Footer (Ui& u) : Ticking (u), ui (u), pitch (u.proc, true), mod (u.proc, false), keys (u.proc.keyboard, juce::MidiKeyboardComponent::horizontalKeyboard)
+Footer::Footer (Ui& u) : Ticking (u), ui (u), pitch (u.proc, true), mod (u.proc, false), bend (u, pitch),
+      typing ("Off", "Plays notes from the computer keyboard: A to ; are the white keys, W to P the black ones. Leave it off to keep your DAW's shortcuts and its own virtual keyboard working while this window is in front.", [this] { ui.playFromKeyboard (! ui.keysOn); }),
+      keys (u.proc.keyboard, juce::MidiKeyboardComponent::horizontalKeyboard)
 {
-    addAndMakeVisible (pitch); addAndMakeVisible (mod);
+    addAndMakeVisible (pitch); addAndMakeVisible (mod); addAndMakeVisible (bend); addAndMakeVisible (typing);
+    typing.setTitle ("Play from the computer keyboard");
+    setMouseClickGrabsKeyboardFocus (false);
     for (int i = 1; i <= 4; ++i)
     {
         auto* k = macros.add (new Knob (u, "macro" + juce::String (i), "Macro " + juce::String (i)));
@@ -155,13 +215,18 @@ Footer::Footer (Ui& u) : Ticking (u), ui (u), pitch (u.proc, true), mod (u.proc,
 void Footer::resized()
 {
     backdrop.invalidate();
-    pitch.setBounds (12, 10, 24, 68); mod.setBounds (42, 10, 24, 68);
-    for (int i = 0; i < 4; ++i) macros[i]->setBounds (80 + i * 84, 7, 80, 60);
-    keys.setBounds (424, 9, 802, 70);
-    keys.setKeyWidth (802.0f / 43.0f);
+    pitch.setBounds (12, 10, 24, 68); bend.setBounds (38, 10, 47, 68); mod.setBounds (88, 10, 24, 68);
+    typing.setBounds (467, 36, 46, 21);
+    for (int i = 0; i < 4; ++i) macros[i]->setBounds (126 + i * 84, 7, 80, 60);
+    keys.setBounds (526, 9, 700, 70);
+    keys.setKeyWidth (700.0f / 43.0f);
 }
 void Footer::tick()
 {
+    if (const int now = ui.keysOn ? ui.keysLive ? 2 : 1 : 0; now != shownTyping)
+    {
+        shownTyping = now; typing.setButtonText (now ? "On" : "Off"); typing.setToggleState (now > 0, juce::dontSendNotification); repaint (461, 5, 58, 78);
+    }
     if (ui.frame % 8) return;
     for (int i = 0; i < 4; ++i) if (const auto t = describeModulation (ui.proc, 12 + i); t != targets[i]) { targets[i] = t; repaint(); }
 }
@@ -169,7 +234,9 @@ void Footer::paint (juce::Graphics& g)
 {
     backdrop.draw (g, *this, [this] (juce::Graphics& b) { skin().footer (b, getLocalBounds().toFloat()); });
     for (int i = 0; i < 4; ++i)
-        drawText (g, targets[i].isEmpty() ? juce::String ("not assigned") : targets[i], { 82 + (float) i * 84, 69, 73, 12 }, 10, targets[i].isEmpty() ? mute : violet);
+        drawText (g, targets[i].isEmpty() ? juce::String ("not assigned") : targets[i], { 128 + (float) i * 84, 69, 73, 12 }, 10, targets[i].isEmpty() ? mute : violet);
+    drawText (g, "Type to", { 461, 10, 58, 12 }, 10, wellLabel); drawText (g, "play", { 461, 21, 58, 12 }, 10, wellLabel);
+    if (ui.keysOn) drawText (g, ui.keysLive ? "A to ;" : "Click me", { 461, 63, 58, 12 }, 10, ui.keysLive ? wellValue : wellLabel);
 }
 
 // ----------------------------------------------------------------- Editor
@@ -180,7 +247,9 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
     setLookAndFeel (&look);
     ui.openBrowser = [this] (Kind k, juce::String unit) { openBrowser (k, unit); };
     ui.openTableEditor = [this] (int osc) { openTableEditor (osc); };
-    ui.openMatrix = [this] (int dest) { closeOverlay(); showTab (3); matrixPage.bay.focusDestination (dest); };
+    ui.openMatrix = [this] (int dest) { closeOverlay(); showTab (3); matrixPage.focusDestination (dest); };
+    ui.typingDone = [this] { settleKeyboard(); };
+    ui.playFromKeyboard = [this] (bool on) { proc.settings().setValue (standalone() ? "typeToPlayApp" : "typeToPlay", on); proc.settings().saveIfNeeded(); setTyping (on); settleKeyboard(); };
     header = std::make_unique<Header> (ui, [this] (int t) { closeOverlay(); showTab (t); }, [this] { playIntro(); }, [this] { showOptions(); });
     footer = std::make_unique<Footer> (ui);
 
@@ -190,6 +259,14 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
     content.addAndMakeVisible (*footer); footer->setBounds (0, kHeight - kFooter, kWidth, kFooter);
     for (juce::Component* c : { (juce::Component*) &oscPage, (juce::Component*) &fxPage, (juce::Component*) &seqPage, (juce::Component*) &matrixPage }) { content.addChildComponent (c); c->setBounds (0, kHeader, kWidth, kPage); }
     showTab (0);
+
+    // The keyboard belongs to the host. Only what is typed into, or steered with keys, takes it on a click: text boxes,
+    // the preset list, an open panel and the cables. The keys those do not use themselves go on to the host.
+    setWantsKeyboardFocus (true);                          // so if the host hands over the focus, it lands here and not on a control
+    setMouseClickGrabsKeyboardFocus (false);
+    for (juce::Component* c : { (juce::Component*) &content, (juce::Component*) header.get(), (juce::Component*) &oscPage, (juce::Component*) &fxPage, (juce::Component*) &seqPage, (juce::Component*) &matrixPage }) c->setMouseClickGrabsKeyboardFocus (false);
+    addMouseListener (this, true);
+    setTyping (proc.settings().getBoolValue (standalone() ? "typeToPlayApp" : "typeToPlay", standalone()));
 
     setResizable (true, true);
     getConstrainer()->setFixedAspectRatio ((double) kWidth / kHeight);
@@ -217,6 +294,8 @@ Editor::~Editor()
     look.menus.stage = nullptr;
     juce::PopupMenu::dismissAllActiveMenus();              // a menu is a window of its own and would outlive the artwork it draws
     curtain.reset(); collapse.reset(); intro.reset(); overlay.reset();
+    ui.typingDone = nullptr;
+    removeMouseListener (this);
     setLookAndFeel (nullptr);
 }
 void Editor::resized() { content.setTransform (juce::AffineTransform::scale ((float) getWidth() / kWidth, (float) getHeight() / kHeight)); }
@@ -233,13 +312,45 @@ void Editor::closeOverlay()
     if (overlay == nullptr) return;
     curtain.reset();
     overlay->setVisible (false);
-    matrixPage.bay.setActive (matrixPage.isVisible());
+    matrixPage.wake();
     if (isShowing() && ! motion::reduced())
     {
         collapse = std::make_unique<motion::Collapse> (juce::Rectangle<int> (0, kHeader, kWidth, kPage).reduced (60, 26), [safe = juce::Component::SafePointer<Editor> (this)] { if (safe != nullptr) safe->collapse.reset(); });
         content.addAndMakeVisible (*collapse); collapse->setBounds (0, 0, kWidth, kHeight);
     }
     juce::MessageManager::callAsync ([old = std::shared_ptr<juce::Component> (overlay.release())] {});    // may be called from inside the overlay
+    settleKeyboard();
+}
+
+// --------------------------------------------------------------- Computer keyboard
+void Editor::setTyping (bool on)
+{
+    ui.keysOn = on;
+    footer->keyboard().setTyping (on);
+    focusMoved();
+}
+bool Editor::writing() const { return dynamic_cast<juce::TextInputTarget*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr; }
+void Editor::settleKeyboard()
+{
+    if (ui.keysOn && isShowing()) grabKeyboardFocus(); else giveKeyboardToHost (*this);
+}
+void Editor::mouseDown (const juce::MouseEvent& e)
+{
+    // By now a text box, list or panel that was clicked has taken the focus. If anything else was clicked, nobody needs it.
+    auto* f = juce::Component::getCurrentlyFocusedComponent();
+    if (f == nullptr || ! isParentOf (f) || ! (f == e.eventComponent || f->isParentOf (e.eventComponent))) settleKeyboard();
+}
+bool Editor::keyPressed (const juce::KeyPress& k)
+{
+    if (intro != nullptr && (standalone() || k == juce::KeyPress::escapeKey)) return intro->keyPressed (k);
+    return ! writing() && footer->keyboard().typed (k);
+}
+bool Editor::keyStateChanged (bool down) { return ! writing() && footer->keyboard().typedStateChanged (down); }
+void Editor::focusMoved()
+{
+    const bool live = ui.keysOn && hasKeyboardFocus (true) && ! writing();
+    if (! live && ui.keysLive && footer != nullptr) footer->keyboard().letGo();                        // no note may hang when the window loses the keys
+    ui.keysLive = live;
 }
 void Editor::openBrowser (Kind k, const juce::String& unit)
 {
@@ -255,7 +366,7 @@ void Editor::present (std::unique_ptr<juce::Component> panel)
     const float scale = juce::Component::getApproximateScaleFactorForComponent (&content);
     const auto before = animate ? content.createComponentSnapshot (area, true, scale) : juce::Image();
     overlay = std::move (panel);
-    matrixPage.bay.setActive (false);                     // no cables swinging behind a panel: each one would redraw all of it
+    matrixPage.wake (true);                     // no cables swinging behind a panel: each one would redraw all of it
     content.addAndMakeVisible (*overlay); overlay->setBounds (area);
     if (overlay->isShowing()) overlay->grabKeyboardFocus();
     if (! animate) return;
@@ -289,6 +400,7 @@ void Editor::showOptions()
     when.addItem ("Never", true, now == "never", [store] { store ("intro", "never"); });
     const bool sound = s.getBoolValue ("introSound", true);
     m.addSubMenu ("Window size", size);
+    m.addItem ("Play notes from the computer keyboard", true, ui.keysOn, [this] { ui.playFromKeyboard (! ui.keysOn); });
     m.addSeparator();
     m.addItem ("Play intro now", [this] { playIntro(); });
     m.addSubMenu ("Show intro", when);

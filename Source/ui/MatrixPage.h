@@ -1,21 +1,12 @@
-// Matrix tab: sources, cable workspace and destinations in one patch bay, with the
-// modulation router below as the overview. Both views read and write the same route
+// Matrix tab. It opens as a list (MatrixList.h). The other view is a patch bay: sources, cable workspace and
+// destinations, with the modulation router below as the overview. All of them read and write the same route
 // parameters (see Routing.h); the only thing they share here is which route is selected.
 #pragma once
-#include "../Routing.h"
+#include "MatrixList.h"
 #include "Rope.h"
-#include "Widgets.h"
 
 namespace ht
 {
-struct MatrixSelection
-{
-    int slot = -1;
-    std::function<void()> changed;
-    void set (int s) { if (s != slot) { slot = s; if (changed) changed(); } }
-};
-juce::Colour cableColour (int source);
-
 // ------------------------------------------------------------- Patch bay
 class PatchBay : public juce::Component, public juce::SettableTooltipClient, private Ticking
 {
@@ -148,10 +139,17 @@ class MatrixPage : public juce::Component
 public:
     explicit MatrixPage (Ui&);
     void resized() override;
-    void visibilityChanged() override { bay.setActive (isVisible()); }
+    void visibilityChanged() override { wake(); }
     void paint (juce::Graphics& g) override { theme::page (g, getLocalBounds().toFloat()); }
+    void showCables (bool);                               // or the list. Remembered
+    void focusDestination (int dest);
+    void wake (bool covered = false)  { bay.setActive (isVisible() && bay.isVisible() && ! covered); }        // the cables only move while they can be seen
     MatrixSelection selection;
+    MatrixList list;
     PatchBay bay;
     RouterPanel router;
+private:
+    Ui& ui;
+    Action listView, cableView;
 };
 } // namespace ht

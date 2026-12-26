@@ -2,6 +2,7 @@
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 #include "FxPage.h"
+#include "HostKeys.h"
 #include "Intro.h"
 #include "MatrixPage.h"
 #include "OscPage.h"
@@ -14,16 +15,33 @@ namespace ht
 class Wheel : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    Wheel (Processor& p, bool springs) : proc (p), pitch (springs), value (springs ? 0.5f : 0.0f) { setTooltip (springs ? "Pitch bend. Springs back." : "Mod wheel."); }
+    Wheel (Processor& p, bool springs) : proc (p), pitch (springs), value (springs ? 0.5f : 0.0f) { setTooltip (springs ? "Pitch bend. Hold Shift for fine control. It springs back when you let go." : "Mod wheel."); }
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent& e) override { mouseDrag (e); }
-    void mouseDrag (const juce::MouseEvent& e) override { send (1.0f - (float) e.y / (float) juce::jmax (1, getHeight())); }
-    void mouseUp (const juce::MouseEvent&) override     { if (pitch) send (0.5f); }
+    void mouseDown (const juce::MouseEvent& e) override { lastY = e.position.y; send (1.0f - e.position.y / (float) juce::jmax (1, getHeight())); }
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override     { if (pitch) { send (0.5f); let = juce::Time::getMillisecondCounter(); } }
+    void follow();                                        // shows bends played on a real keyboard or by the host
+    float bend() const;                                   // what the synth gets, -1..1
+    std::function<void()> moved;
 private:
-    Processor& proc; bool pitch; float value;
+    Processor& proc; bool pitch, fine = false; float value, lastY = 0, heard = 0; juce::uint32 let = 0;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override  { repaint(); }
     void send (float);
+};
+
+// How far the pitch is bent, in semitones, next to the wheel.
+class BendReadout : public juce::Component, public juce::SettableTooltipClient, private Ticking
+{
+public:
+    BendReadout (Ui&, Wheel&);
+    void paint (juce::Graphics&) override;
+    float semitones() const;                              // exactly what the synth adds to every note
+    static juce::String text (float semitones);           // "+1.25", "0.00"
+private:
+    Ui& ui; Wheel& wheel;
+    float shown = 0; int shownRange = -1;
+    void tick() override;
 };
 
 // Bar analyser with falling peak caps.
@@ -45,10 +63,17 @@ private:
 class Keyboard : public juce::MidiKeyboardComponent
 {
 public:
-    using MidiKeyboardComponent::MidiKeyboardComponent;
+    Keyboard (juce::MidiKeyboardState&, Orientation);
+    void setTyping (bool);                                // notes from the computer keyboard: A to ; and the row above
+    bool typed (const juce::KeyPress& k)  { return typing && MidiKeyboardComponent::keyPressed (k); }
+    bool typedStateChanged (bool down)    { return typing && MidiKeyboardComponent::keyStateChanged (down); }
+    void letGo()                          { if (typing) { setTyping (false); setTyping (true); } }        // stops every typed note
+    bool keyPressed (const juce::KeyPress&) override { return false; }       // JUCE's version takes the keys after any click near it. Here the editor decides
+    bool keyStateChanged (bool) override             { return false; }
     void drawWhiteNote (int, juce::Graphics&, juce::Rectangle<float>, bool, bool, juce::Colour, juce::Colour) override;
     void drawBlackNote (int, juce::Graphics&, juce::Rectangle<float>, bool, bool, juce::Colour) override;
 private:
+    bool typing = false;
     motion::Cells lights { *this, [this] (int note) { repaint (getRectangleForKey (note).getSmallestIntegerContainer()); } };        // keys light at once and go out slowly
 };
 
@@ -76,10 +101,14 @@ public:
     explicit Footer (Ui&);
     void paint (juce::Graphics&) override;
     void resized() override;
+    Keyboard& keyboard() { return keys; }
 private:
     Ui& ui;
     theme::Backdrop backdrop;
     Wheel pitch, mod;
+    BendReadout bend;
+    Action typing;
+    int shownTyping = -1;
     juce::OwnedArray<Knob> macros;
     juce::String targets[4];
     Keyboard keys;
@@ -99,6 +128,13 @@ public:
     void openBrowser (Kind, const juce::String& unit = {});
     void openTableEditor (int osc);
     void closeOverlay();
+    void setTyping (bool);                                // play notes from the computer keyboard? Off in a host until it is asked for
+    void mouseDown (const juce::MouseEvent&) override;    // hears every click in the window
+    bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool) override;
+    void focusGained (FocusChangeType) override                 { focusMoved(); }
+    void focusLost (FocusChangeType) override                   { focusMoved(); }
+    void focusOfChildComponentChanged (FocusChangeType) override { focusMoved(); }
     MatrixPage& matrix() { return matrixPage; }
 private:
     Processor& proc;
@@ -118,5 +154,9 @@ private:
     std::unique_ptr<Intro> intro;
     juce::TooltipWindow tooltips { this, 600 };
     void showOptions();
+    bool standalone() const { return proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone; }
+    bool writing() const;                                 // is a text box in use?
+    void settleKeyboard();                                // nothing here needs the keys any more
+    void focusMoved();
 };
 } // namespace ht

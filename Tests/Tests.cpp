@@ -6,6 +6,7 @@
 //   HypertranceTests --shots <dir>    render each screen to PNG
 //   HypertranceTests --paint [parts] print how long each page takes to draw, or its slowest parts
 //   HypertranceTests --intro <dir> <fps>   render the intro frames to PNG
+//   HypertranceTests --use           only the tests of the host's keyboard, the bend readout and the matrix list
 //   HypertranceTests --matrix <dir>  render a patching session on the Matrix page to PNG and WAV
 //   HypertranceTests --midi <dir>    write every factory pattern as a MIDI file
 //   HypertranceTests --wav <dir>     render the intro sound and a tour of factory patches
@@ -39,9 +40,9 @@ struct FakeHost : juce::AudioPlayHead
 // Turns the intro off for a render and puts the user's own settings back afterwards.
 struct QuietIntro
 {
-    explicit QuietIntro (Processor& p) : s (p.settings()), intro (s.getValue ("intro", "session")), scale (s.getDoubleValue ("scale", 1.0)) { s.setValue ("intro", "never"); s.setValue ("scale", 1.0); }
-    ~QuietIntro() { s.setValue ("intro", intro); s.setValue ("scale", scale); s.saveIfNeeded(); }
-    juce::PropertiesFile& s; juce::String intro; double scale;
+    explicit QuietIntro (Processor& p) : s (p.settings()), intro (s.getValue ("intro", "session")), scale (s.getDoubleValue ("scale", 1.0)), view (s.getValue ("matrixView", "list")) { s.setValue ("intro", "never"); s.setValue ("scale", 1.0); s.setValue ("matrixView", "list"); }
+    ~QuietIntro() { s.setValue ("intro", intro); s.setValue ("scale", scale); s.setValue ("matrixView", view); s.saveIfNeeded(); }
+    juce::PropertiesFile& s; juce::String intro; double scale; juce::String view;
 };
 
 struct Rendered { juce::AudioBuffer<float> audio; float peak = 0, rms = 0; double seconds = 0; };   // rms: loudest 100 ms
@@ -632,7 +633,7 @@ static void testRouting()
 static void testPatchBay()
 {
     Processor p; const QuietIntro quiet (p); Editor e (p); e.setSize (Editor::kWidth, Editor::kHeight); e.setVisible (true); e.showTab (3);
-    auto& bay = e.matrix().bay; auto& sel = e.matrix().selection;
+    e.matrix().showCables (true); auto& bay = e.matrix().bay; auto& sel = e.matrix().selection;
     Hand hand { bay };
     auto out = [] (int s) { return PatchBay::outputJack (s); }; auto in = [] (int d) { return PatchBay::inputJack (d); };
     auto turn = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (120); };
@@ -835,16 +836,152 @@ static void screenshots (const juce::File& dir)
     e.openBrowser (Kind::Seq); press (e, "Drums"); run (4, false); shot ("4d-patterns.png"); e.closeOverlay();
     p.setValue ("o1_table", 7); e.openTableEditor (0); run (4, false); shot ("5-wavetable.png"); e.closeOverlay();
     for (auto& i : bank.list (Kind::Patch)) if (i.name == "Liquid Chrome") bank.load (Kind::Patch, i);
-    e.showTab (3); run (60, true); e.matrix().bay.settle(); run (40, false); shot ("7-matrix.png");
+    e.showTab (3); e.matrix().showCables (false); run (60, true); shot ("7-matrix-list.png"); e.matrix().showCables (true); run (4, false); e.matrix().bay.settle(); run (40, false); shot ("7-matrix.png");
     int slot = 0; for (auto [src, dst, amt] : { std::tuple (4, (int) dFm, -0.4f), std::tuple (9, (int) dPitch, 0.1f), std::tuple (5, (int) dRes1, 0.35f), std::tuple (7, (int) dAmp, 0.3f), std::tuple (16, (int) dPan1, 0.6f), std::tuple (17, (int) dPan2, 0.5f), std::tuple (3, (int) dDist, -0.7f) }) routing::connect (p, src, dst, slot, amt);
     e.matrix().selection.set (0); run (40, false); e.matrix().bay.settle(); run (40, false); shot ("8-matrix-busy.png");
-    { Hand h { e.matrix().bay }; h.press (PatchBay::outputJack (6)); h.drag (PatchBay::inputJack (dNoise) + juce::Point<float> (6, 4)); run (4, false); shot ("9-matrix-drag.png"); h.release(); }
+    { Hand h { e.matrix().bay }; h.press (PatchBay::outputJack (6)); h.drag (PatchBay::inputJack (dNoise) + juce::Point<float> (6, 4)); run (4, false); shot ("9-matrix-drag.png"); h.release(); } e.matrix().showCables (false); run (10, false); shot ("9b-matrix-list-busy.png");
     e.showTab (0); run (10, false); shot ("10-router-first-ten.png");
     { std::function<void (juce::Component&)> later = [&] (juce::Component& c) { for (auto* k : c.getChildren()) { if (auto* b = dynamic_cast<juce::Button*> (k); b != nullptr && b->getButtonText() == "11-16" && b->isVisible()) { b->onClick(); return; } later (*k); } }; later (e); }
     run (10, false); shot ("11-router-later.png");
     p.initialise (Kind::Patch); e.showTab (3); run (20, false); shot ("12-matrix-empty.png"); e.showTab (0);
     for (auto& i : bank.list (Kind::Patch)) if (i.name == "Skybox Pad") bank.load (Kind::Patch, i);
     e.setSize (Editor::kWidth * 3 / 4, Editor::kHeight * 3 / 4); run (20, true); shot ("6-small.png");
+}
+
+// A window on the screen that is clicked and typed into through the operating system's side of JUCE, as a host would.
+struct Seat
+{
+    Editor& e;
+    juce::ComponentPeer& peer() { return *e.getPeer(); }
+    static void wait (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+    void mouse (juce::Point<float> p, bool down, int mods = 0)      // p is in window pixels
+    {
+        juce::ModifierKeys::currentModifiers = juce::ModifierKeys (mods | (down ? juce::ModifierKeys::leftButtonModifier : 0)); const auto t = juce::Time::currentTimeMillis();
+        peer().handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, p, juce::ModifierKeys (mods | (down ? juce::ModifierKeys::leftButtonModifier : 0)), 0.5f, 0, t);
+    }
+    void click (juce::Point<float> p) { mouse (p, false); mouse (p, true); mouse (p, false); }
+    juce::Point<float> middle (juce::Component& c) { return e.getLocalPoint (&c, c.getLocalBounds().toFloat().getCentre()); }
+    bool key (int code, juce::juce_wchar c = 0, int mods = 0) { return peer().handleKeyPress (juce::KeyPress (code, juce::ModifierKeys (mods), c)); }
+    template <typename T> T* find (std::function<bool (T&)> want = [] (T&) { return true; }, juce::Component* in = nullptr)
+    {
+        for (auto* k : (in != nullptr ? in : &e)->getChildren()) { if (! k->isVisible()) continue; if (auto* t = dynamic_cast<T*> (k); t != nullptr && want (*t)) return t; if (auto* f = find<T> (want, k)) return f; }
+        return nullptr;
+    }
+};
+static bool anyNote (Processor& p) { for (int n = 0; n < 128; ++n) if (p.keyboard.isNoteOnForChannels (0xffff, n)) return true; return false; }
+
+// The computer keyboard belongs to the host unless something here is being typed into, or it was switched on.
+static void testHostKeyboard()
+{
+    Processor p; const QuietIntro quiet (p); PresetBank bank (p); auto& s = p.settings(); const auto kept = s.getValue ("typeToPlay"); s.removeValue ("typeToPlay");
+    auto e = std::make_unique<Editor> (p); e->addToDesktop (0); e->setVisible (true); Seat seat { *e }; seat.wait (300);
+    const juce::String letters ("awsedftgyhujkolp;zxcvbnmqri1234567890-=[],./ ");
+    auto taken = [&] { juce::String out; for (auto c : letters) if (seat.key (c, c)) out << (c == ' ' ? juce::String ("space") : juce::String::charToString (c)); for (int c : { juce::KeyPress::returnKey, juce::KeyPress::leftKey, juce::KeyPress::rightKey, juce::KeyPress::upKey, juce::KeyPress::downKey, juce::KeyPress::deleteKey, juce::KeyPress::escapeKey, juce::KeyPress::F5Key }) if (seat.key (c)) out << " #" << c; for (int c : { 's', 'z', 'a' }) if (seat.key (c, 0, juce::ModifierKeys::ctrlModifier)) out << " ctrl+" << juce::String::charToString ((juce::juce_wchar) c); return out; };
+    check (taken().isEmpty(), "a window that has just opened takes no keys");
+
+    // Click everywhere, on every tab, except on buttons that open something
+    for (int tab = 0; tab < 4; ++tab)
+    {
+        e->showTab (tab); seat.wait (60); juce::String wrong; int clicks = 0;
+        for (float y = 9; y < Editor::kHeight; y += 23) for (float x = 7; x < Editor::kWidth; x += 31)
+        {
+            auto* c = e->getComponentAt (juce::Point<float> (x, y)); if (c == nullptr) continue;
+            if (dynamic_cast<juce::TextButton*> (c) != nullptr || (y < 64 && x < 320)) continue;
+            seat.click ({ x, y }); ++clicks; juce::PopupMenu::dismissAllActiveMenus();
+            if (auto* f = juce::Component::getCurrentlyFocusedComponent()) wrong << typeid (*f).name() << " ";
+        }
+        seat.wait (120); juce::PopupMenu::dismissAllActiveMenus(); seat.wait (60);
+        check (clicks > 900 && wrong.isEmpty(), "tab " + juce::String (tab + 1) + ": no click anywhere takes the keyboard, " + juce::String (clicks) + " clicks " + wrong.substring (0, 200));
+        check (taken().isEmpty(), "tab " + juce::String (tab + 1) + ": and every key goes on to the host " + taken());
+    }
+    check (! anyNote (p), "nothing was played"); bank.load (Kind::Patch, bank.list (Kind::Patch)[0]); e->showTab (0);
+
+    // Menus still open, stay open and work, although nothing here has the focus
+    { auto* c = seat.find<Choice>(); seat.click (seat.middle (*c)); seat.wait (900); check (c->isPopupActive() && juce::PopupMenu::dismissAllActiveMenus(), "a menu stays open without the keyboard"); seat.wait (150); check (taken().isEmpty(), "and when it closes the host has every key, " + taken()); }
+
+    // Text boxes get their typing, and give the keyboard back afterwards
+    e->openBrowser (Kind::Patch); seat.wait (250);
+    check (! seat.key ('a', 'a') && ! seat.key (' ', ' '), "an open browser leaves letters and space to the host");
+    auto* search = seat.find<juce::TextEditor> ([] (juce::TextEditor& t) { return t.getTextToShowWhenEmpty().startsWith ("Search"); }); seat.click (seat.middle (*search));
+    check (seat.key ('k', 'k') && seat.key ('i', 'i') && search->getText() == "ki" && ! anyNote (p), "typing in the search box searches, got '" + search->getText() + "'");
+    auto* list = seat.find<juce::ListBox>(); seat.click (e->getLocalPoint (list, juce::Point<float> (120, 50))); seat.wait (30);
+    check (! seat.key ('k', 'k') && ! seat.key (' ', ' ') && search->getText() == "ki", "after choosing a preset the letters are the host's again"); const int was = list->getSelectedRow(); check (seat.key (juce::KeyPress::downKey) && list->getSelectedRow() == was + 1, "the arrow keys still step through the presets");
+    check (seat.key (juce::KeyPress::escapeKey), "Escape closes the browser"); seat.wait (300); check (taken().isEmpty(), "closing it gives the keyboard back " + taken());
+    auto* knob = seat.find<Knob> ([] (Knob& k) { return k.id == "volume"; }); (void) knob;
+
+    // Switched on: letters play, everything else still goes through, and it can be switched off again
+    auto* button = seat.find<juce::TextButton> ([] (juce::TextButton& b) { return b.getTitle().startsWith ("Play from"); });
+    check (button != nullptr && button->getButtonText() == "Off", "it starts switched off"); seat.click (seat.middle (*button)); seat.wait (350);
+    check (button->getButtonText() == "On" && s.getBoolValue ("typeToPlay"), "one click switches it on and it is remembered");
+    juce::String missing, extra; for (auto c : juce::String ("awsedftgyhujkolp;")) if (! seat.key (c, c)) missing << juce::String::charToString (c); for (auto c : juce::String ("zxcvbnm1234567890 ")) if (seat.key (c, c)) extra << juce::String::charToString (c);
+    check (missing.isEmpty() && extra.isEmpty(), "then the note keys are taken and no others " + missing + extra); check (! seat.key ('s', 0, juce::ModifierKeys::ctrlModifier) && ! seat.key ('a', 0, juce::ModifierKeys::commandModifier), "shortcuts are never notes");
+    e->showTab (1); seat.click ({ 700, 500 }); check (seat.key ('a', 'a'), "it still works after clicking something else");
+    seat.click (seat.middle (*button)); seat.wait (350); check (button->getButtonText() == "Off" && taken().isEmpty() && ! anyNote (p), "switched off, the host has every key again");
+    s.setValue ("typeToPlay", true); e.reset(); { Editor again (p); Seat other { again }; auto* b = other.find<juce::TextButton> ([] (juce::TextButton& t) { return t.getTitle().startsWith ("Play from"); }); again.addToDesktop (0); again.setVisible (true); other.wait (350); check (b->getButtonText() == "On", "a new window keeps the choice"); }
+    if (kept.isEmpty()) s.removeValue ("typeToPlay"); else s.setValue ("typeToPlay", kept);
+}
+
+// The number beside the pitch wheel against the pitch that comes out.
+static void testBendReadout()
+{
+    static int slowest = 0;
+    Processor p; const QuietIntro quiet (p); Editor e (p); e.addToDesktop (0); e.setVisible (true); Seat seat { e }; seat.wait (200);
+    auto* wheel = seat.find<Wheel>(); auto* number = seat.find<BendReadout>(); check (wheel != nullptr && number != nullptr, "the wheel has a readout"); if (wheel == nullptr || number == nullptr) return;
+    for (auto [id, v] : { std::pair ("o1_table", 3.0f), std::pair ("analog", 0.0f), std::pair ("f1_on", 0.0f), std::pair ("e1_s", 1.0f), std::pair ("e1_a", 0.001f), std::pair ("quality", 1.0f) }) p.setValue (id, v);
+    p.setRateAndBufferSizeDetails (48000, 256); p.prepareToPlay (48000, 256);
+    juce::AudioBuffer<float> b (2, 256); std::vector<float> out; auto play = [&] (int blocks, bool on = false) { out.clear(); for (int i = 0; i < blocks; ++i) { juce::MidiBuffer m; if (on && i == 0) m.addEvent (juce::MidiMessage::noteOn (1, 69, 0.8f), 0); p.processBlock (b, m); for (int k = 0; k < 256; ++k) out.push_back (b.getSample (0, k)); } };
+    auto hertz = [&] { double first = -1, lastAt = 0; int n = 0; for (size_t i = 1; i < out.size(); ++i) if (out[i - 1] < 0 && out[i] >= 0) { const double at = (double) i - out[i] / (out[i] - out[i - 1]); if (first < 0) first = at; else ++n; lastAt = at; } return n / (lastAt - first) * 48000; };
+    play (40, true); play (200); const double centre = hertz(); check (std::abs (centre - 440) < 0.1, "the test tone is A4, " + juce::String (centre, 2)); check (BendReadout::text (number->semitones()) == "0.00", "at rest it reads 0.00");
+    double worst = 0; int n = 0; const auto at = [&] (float v) { return e.getLocalPoint (wheel, juce::Point<float> (12, 68 * (1 - v))); };
+    for (int range : { 0, 1, 2, 7, 12, 24 })
+    {
+        p.setValue ("bend", (float) range); seat.mouse (at (0.5f), false); seat.mouse (at (0.5f), true);
+        for (float v : { 0.0f, 0.13f, 0.25f, 0.41f, 0.5f, 0.62f, 0.75f, 0.93f, 1.0f })
+        {
+            seat.mouse (at (v), true); play (30); play (200); const double heard = 12 * std::log2 (hertz() / centre); worst = juce::jmax (worst, std::abs (heard - number->semitones())); ++n;
+            const float want = (v * 2 - 1) * (float) range; check (std::abs (number->semitones() - want) < 0.03f * (float) range + 0.001f, "range " + juce::String (range) + ", wheel at " + juce::String (v) + " reads " + BendReadout::text (number->semitones()));
+            if (v > 0.99f || v < 0.01f) check (BendReadout::text (number->semitones()) == (range == 0 ? juce::String ("0.00") : (v > 0 ? "+" : "-") + juce::String (range) + ".00"), "at the end it reads the full range, " + BendReadout::text (number->semitones()));
+        }
+        if (range == 12) seat.wait (900);                       // the audio stops for a moment, just as the wheel is let go
+        seat.mouse (at (1), false); if (range == 12) seat.wait (900); play (1); check (BendReadout::text (number->semitones()) == "0.00" && std::abs (p.pitchBend()) < 1.0e-6f, "let go, it springs back to 0.00");
+    }
+    check (worst < 0.01, "the number and the sounding pitch agree within a cent over " + juce::String (n) + " positions, worst " + juce::String (worst * 100, 2) + " cents");
+    p.setValue ("bend", 2); seat.mouse (at (0.5f), false); seat.mouse (at (0.5f), true); seat.mouse (at (0.5f) - juce::Point<float> (0, 20), true, juce::ModifierKeys::shiftModifier); check (std::abs (number->semitones() - 0.1176f) < 0.03f, "Shift bends ten times finer, " + BendReadout::text (number->semitones()));
+    seat.mouse (at (0.5f), false); play (20); seat.wait (400);
+    auto reads = [&] (const char* t) { int ms = 0; for (; ms < 1500 && BendReadout::text (number->semitones()) != t; ms += 20) seat.wait (20); slowest = juce::jmax (slowest, ms); };
+    { juce::MidiBuffer m; m.addEvent (juce::MidiMessage::pitchWheel (1, 8192 - 2048), 0); p.processBlock (b, m); const auto justAfter = p.pitchBend(); reads ("-0.50"); for (int k = 0; k < 12; ++k) { seat.wait (20); if (BendReadout::text (number->semitones()) != "-0.50") { std::cout << "  lost after " << k * 20 << " ms, engine " << p.pitchBend() << " was " << justAfter << std::endl; break; } } check (BendReadout::text (number->semitones()) == "-0.50", "a bend from a real keyboard shows too, " + BendReadout::text (number->semitones())); m.clear(); m.addEvent (juce::MidiMessage::pitchWheel (1, 8192), 0); p.processBlock (b, m); reads ("0.00"); check (BendReadout::text (number->semitones()) == "0.00", "and returns, " + BendReadout::text (number->semitones()) + " engine " + juce::String (p.pitchBend())); }
+    check (BendReadout::text (-0.004f) == "0.00" && BendReadout::text (-0.05f) == "-0.05" && BendReadout::text (1.996f) == "+2.00" && BendReadout::text (-11.5f) == "-11.50", "number format"); std::cout << "  an outside bend shows within " << slowest << " ms" << std::endl;
+}
+
+static void testMatrixList()
+{
+    Processor p; const QuietIntro quiet (p); PresetBank bank (p); p.settings().removeValue ("matrixView"); auto e = std::make_unique<Editor> (p); e->addToDesktop (0); e->setVisible (true); e->showTab (3); Seat seat { *e }; seat.wait (250);
+    auto* list = seat.find<MatrixList>(); check (list != nullptr && list->isShowing(), "the matrix opens as a list"); if (list == nullptr) return;
+    auto box = [&] (int row, const char* what) -> Choice* { for (auto* c : list->getChildren()) if (auto* b = dynamic_cast<Choice*> (c); b != nullptr && b->getTitle() == "Router " + juce::String (row) + " " + what) return b; return nullptr; };
+    auto pick = [&] (int row, const char* what, int item) { box (row, what)->setSelectedItemIndex (item, juce::sendNotificationSync); seat.wait (50); };
+    auto button = [&] (int row, const juce::String& text) { juce::Component* found = nullptr; for (auto* c : list->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->isVisible() && b->getButtonText() == text && b->getY() > 42 + (row - 1) * 36 && b->getBottom() < 42 + row * 36) found = b; return found; };
+    bool order = true; for (const char* w : { "Source", "Via", "Target" }) { const auto names = juce::String (w) == "Target" ? choices::dests() : choices::sources(); auto* c = box (3, w); order = order && c->getNumItems() == names.size(); for (int i = 0; i < names.size(); ++i) order = order && c->getItemText (i) == names[i]; } check (order, "the grouped menus keep every entry in the parameter's order");
+
+    pick (1, "Source", 2); check (routing::get (p, 0).src == 2 && std::abs (routing::get (p, 0).amt) < 1.0e-6f && ! routing::get (p, 0).active(), "a source on its own does nothing yet"); check (! box (1, "Via")->isVisible(), "and shows no controls that would do nothing");
+    pick (1, "Target", dCut1); auto r = routing::get (p, 0); check (r.active() && r.dst == dCut1 && std::abs (r.amt - 0.25f) < 1.0e-4f, "source and target make a working route, amount " + juce::String (r.amt)); seat.wait (80); check (box (1, "Via")->isVisible() && button (1, "Both ways") != nullptr && button (1, "Clear") != nullptr, "and its other controls appear");
+    p.undo(); check (! routing::get (p, 0).active() && std::abs (routing::get (p, 0).amt) < 1.0e-6f, "one undo takes that back"); p.redo(); check (routing::get (p, 0).active() && routing::get (p, 0).amt > 0.2f, "and redo returns it"); seat.wait (60);
+    pick (1, "Target", dRevMix); check (routing::get (p, 0).dst == dRevMix && std::abs (routing::get (p, 0).amt - 0.25f) < 1.0e-4f, "the target can be changed and the amount stays"); pick (1, "Via", 9); check (routing::get (p, 0).via == 9, "it can be scaled by a second source");
+    auto* bar = seat.find<Knob> ([] (Knob& k) { return k.id == "mx1_amt"; }, list); const auto grip = e->getLocalPoint (bar, juce::Point<float> (9 + 312 * 0.625f, 13));
+    seat.mouse (grip, false); seat.mouse (grip, true); for (int i = 1; i <= 8; ++i) seat.mouse (grip - juce::Point<float> ((float) i * 312 * 0.05f, 0), true); seat.mouse (grip - juce::Point<float> (312 * 0.4f, 0), false);
+    check (std::abs (routing::get (p, 0).amt + 0.55f) < 0.02f, "the amount follows the mouse, " + routing::percent (routing::get (p, 0).amt)); p.undo(); check (std::abs (routing::get (p, 0).amt - 0.25f) < 0.01f, "as one undo step"); seat.wait (60);
+    seat.click (seat.middle (*button (1, "Both ways"))); check (! routing::get (p, 0).isBipolar(), "one click changes the direction"); seat.wait (450);
+    p.setValue ("mx1_amt", 0); pick (1, "Source", 5); check (std::abs (routing::get (p, 0).amt) < 1.0e-6f, "an amount set to 0 on purpose stays 0"); p.setValue ("mx1_amt", -0.3f);
+    p.setValue ("mx5_src", 3); p.setValue ("mx5_dst", dPan); check (std::abs (routing::get (p, 4).amt) < 1.0e-6f, "automation never sets an amount by itself");
+
+    juce::MemoryBlock state; p.getStateInformation (state); Processor q; q.setStateInformation (state.getData(), (int) state.getSize()); bool same = true; for (int i = 0; i < kNumMatrix; ++i) { const auto a = routing::get (p, i), b = routing::get (q, i); same = same && a.src == b.src && a.dst == b.dst && a.via == b.via && a.pol == b.pol && std::abs (a.amt - b.amt) < 1.0e-4f; } check (same, "a session brings the list back");
+    seat.wait (60); seat.click (seat.middle (*button (1, "Clear"))); check (routing::get (p, 0).src == 0 && routing::get (p, 0).dst == 0 && routing::get (p, 0).via == 0, "Clear empties the row"); p.undo(); r = routing::get (p, 0); check (r.src == 5 && r.dst == dRevMix && r.via == 9 && std::abs (r.amt + 0.3f) < 0.001f, "undo brings it back whole");
+    for (const auto& i : bank.list (Kind::Patch)) if (i.name == "Turbine Spin-up") bank.load (Kind::Patch, i);
+    seat.wait (100); bool shows = true; for (int i = 0; i < kNumMatrix; ++i) { r = routing::get (p, i); shows = shows && box (i + 1, "Source")->getSelectedItemIndex() == r.src && box (i + 1, "Target")->getSelectedItemIndex() == r.dst && box (i + 1, "Via")->getSelectedItemIndex() == r.via; } check (shows && routing::count (p) >= 9, "a preset's routes appear in the list");
+
+    // The same routes as cables, and back
+    seat.click (seat.middle (*seat.find<juce::TextButton> ([] (juce::TextButton& b) { return b.getButtonText() == "Cables"; }))); check (e->matrix().bay.isShowing() && ! list->isVisible(), "the cables are one click away"); seat.wait (100); e->matrix().bay.settle();
+    bool attached = true; for (int i = 0; i < kNumMatrix; ++i) if (r = routing::get (p, i); r.active()) attached = attached && e->matrix().bay.cablePoint (i, 1).getDistanceFrom (PatchBay::inputJack (r.dst)) < 9; check (attached, "and show the same routes");
+    e.reset(); e = std::make_unique<Editor> (p); check (e->matrix().bay.isVisible(), "the view is remembered"); e->matrix().showCables (false); p.settings().removeValue ("matrixView");
 }
 
 // Milliseconds to draw each page, and the panels that open over it.
@@ -904,7 +1041,7 @@ static void matrixDemo (const juce::File& dir)
                           std::pair ("l1_sync", 1.0f), std::pair ("l1_div", 5.0f), std::pair ("l1_shape", 3.0f), std::pair ("l2_rate", 0.4f), std::pair ("e2_d", 0.35f), std::pair ("fx_rev_on", 1.0f), std::pair ("fx_dly_on", 1.0f), std::pair ("fx_dly_mix", 0.15f), std::pair ("volume", -11.0f) }) p.setValue (id, v);
     p.presetName = "Patch bay demo";
     e.showTab (3);
-    auto& bay = e.matrix().bay; Hand h { bay }; const auto out = PatchBay::outputJack; const auto in = PatchBay::inputJack;
+    e.matrix().showCables (true); auto& bay = e.matrix().bay; Hand h { bay }; const auto out = PatchBay::outputJack; const auto in = PatchBay::inputJack;
     constexpr int fps = 30, spf = 48000 / fps; FakeHost host; host.bpm = 140; p.setPlayHead (&host);
     p.setRateAndBufferSizeDetails (48000, spf); p.prepareToPlay (48000, spf);
     juce::AudioBuffer<float> sound (2, spf * fps * 24); sound.clear(); int frame = 0; juce::Point<float> cursor (560, 380);
@@ -996,6 +1133,8 @@ int main (int argc, char** argv)
     if (args[0] == "--switching") { testSwitching(); return failures; }
     if (args[0] == "--shots") { screenshots (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
     if (args[0] == "--motion") { testMotion(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--bend") { for (int i = 0; i < 25; ++i) testBendReadout(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--use") { testHostKeyboard(); testBendReadout(); testMatrixList(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--paint") { paintCosts (args[1] == "parts"); return 0; }
     if (args[0] == "--intro") { introFrames (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), args[2].getDoubleValue()); return 0; }
     if (args[0] == "--matrix") { matrixDemo (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
@@ -1046,6 +1185,9 @@ int main (int argc, char** argv)
     std::cout << "MIDI learn and intro" << std::endl; testLearnAndIntro();
     std::cout << "Look" << std::endl;               testLook();
     std::cout << "Motion" << std::endl;             testMotion();
+    std::cout << "Host keyboard" << std::endl;      testHostKeyboard();
+    std::cout << "Bend readout" << std::endl;       testBendReadout();
+    std::cout << "Matrix list" << std::endl;        testMatrixList();
     std::cout << passes << " passed, " << failures << " failed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -99,10 +99,13 @@ public:
 
     // --- For the UI ---
     juce::MidiKeyboardState keyboard;
-    void injectMidi (juce::MidiMessage m)                 { m.setTimeStamp (juce::Time::getMillisecondCounterHiRes() * 0.001); if (getSampleRate() > 0) injected.addMessageToQueue (m); }
+    // The on-screen wheels. The newest position waits until the audio thread takes it, so letting go is never lost, even after a dropout.
+    void movePitchWheel (int value)                       { wheelBend.store (juce::jlimit (0, 16383, value)); }
+    void moveModWheel (int value)                         { wheelMod.store (juce::jlimit (0, 127, value)); }
     float liveMod (int dest) const                        { return engine.liveMod (dest); }
     float liveSource (int source) const                   { return engine.liveSource (source); }
     int activeVoices() const                              { return engine.activeVoices(); }
+    float pitchBend() const                               { const int v = wheelBend.load(); return v >= 0 ? (float) (v - 8192) / 8192.0f : engine.pitchBend(); }        // -1..1: a move still on its way counts
     int currentStep() const                               { return sequencer.currentStep(); }
     float gainReduction() const                           { return fx.gainReductionDb.load(); }
     double cpuLoad() const                                { return loadMeter.getLoadAsProportion(); }
@@ -127,7 +130,7 @@ private:
     HalfBand half4, half2;
     std::array<std::atomic<int>, kNumFx> order;
     juce::MidiBuffer sequenced;
-    juce::MidiMessageCollector injected;                  // on-screen wheels
+    std::atomic<int> wheelBend { -1 }, wheelMod { -1 };   // -1: nothing new
     double freePpq = 0;
     bool snap = true;
     std::atomic<bool> soundChanged { false };             // set around a change of patch; the audio thread answers with a short dip
@@ -173,6 +176,9 @@ private:
     void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override {}
     void audioProcessorChanged (juce::AudioProcessor*, const juce::AudioProcessorListener::ChangeDetails&) override {}
     void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int) override;
+    void audioProcessorParameterChangeGestureEnd (juce::AudioProcessor*, int) override;
+    int routeEndedBy (int parameter) const;               // the route whose source or target this parameter is, or -1
+    bool routeWasActive = false;
     void timerCallback() override;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Processor)

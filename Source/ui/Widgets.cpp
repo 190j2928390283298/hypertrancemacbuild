@@ -47,6 +47,7 @@ Knob::Knob (Ui& u, const juce::String& paramId, const juce::String& cap, Style s
     setTooltip (helpFor (id));
     setTitle (param.getName (60));
     setMouseDragSensitivity (170);
+    if (style == Bar) { setSliderStyle (RotaryHorizontalDrag); setMouseCursor (juce::MouseCursor::LeftRightResizeCursor); }
 }
 Knob::~Knob() = default;
 
@@ -54,6 +55,7 @@ void Knob::resized()
 {
     Slider::resized();
     if (style == Fader) setMouseDragSensitivity (juce::jmax (60, getHeight() - 24));
+    if (style == Bar)   setMouseDragSensitivity (juce::jmax (60, getWidth() - 18));                        // the handle stays under the mouse
 }
 
 float Knob::modulated (float amount) const
@@ -85,6 +87,7 @@ void Knob::tick()
 void Knob::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
+    if (style == Bar) { paintBar (g, r); return; }
     const auto text = r.removeFromBottom (12);
     const bool active = isMouseOverOrDragging() || showValueAlways;
     if (style == Round) paintRound (g, r); else paintFader (g, r);
@@ -116,6 +119,13 @@ void Knob::paintFader (juce::Graphics& g, juce::Rectangle<float> r)
 {
     auto& feel = motion::feel (*this);
     skin().fader (g, r, { feel.follow (param.getValue(), isMouseButtonDown()), param.getNormalisableRange().start < 0, feel.over (isMouseOverOrDragging()), feel.down (isMouseButtonDown()), isDepth });
+}
+
+void Knob::paintBar (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    auto& feel = motion::feel (*this);
+    skin().bar (g, r, { feel.follow (param.getValue(), isMouseButtonDown()), param.getNormalisableRange().start < 0, feel.over (isMouseOverOrDragging()), feel.down (isMouseButtonDown()), isDepth });
+    if (learning) { g.setColour (notice.withAlpha (0.5f + 0.5f * std::sin ((float) ui.frame * 0.3f))); g.drawRect (r, 1.0f); }
 }
 
 void Knob::mouseDown (const juce::MouseEvent& e)
@@ -157,11 +167,11 @@ void Knob::typeValue()
     addAndMakeVisible (*entry);
     entry->setFont (text (10, true));
     entry->setJustification (juce::Justification::centred);
-    entry->setBounds (getLocalBounds().removeFromBottom (18));
+    entry->setBounds (style == Bar ? getLocalBounds().withSizeKeepingCentre (90, 18) : getLocalBounds().removeFromBottom (18));
     entry->setText (param.getCurrentValueAsText(), false);
     entry->selectAll();
     entry->grabKeyboardFocus();
-    auto close = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<Knob> (this)] { if (safe != nullptr) { safe->entry.reset(); safe->repaint(); } }); };
+    auto close = [this] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<Knob> (this)] { if (safe != nullptr) { safe->entry.reset(); safe->repaint(); if (safe->ui.typingDone) safe->ui.typingDone(); } }); };
     entry->onReturnKey = [this, close]
     {
         param.beginChangeGesture();
@@ -174,11 +184,28 @@ void Knob::typeValue()
 }
 
 // ---------------------------------------------------------- Simple controls
-Choice::Choice (Ui& u, const juce::String& id)
+// JUCE gives a list box the keyboard when its menu closes. After a click it goes straight back to the host.
+void Choice::focusGained (FocusChangeType t)
+{
+    ComboBox::focusGained (t);
+    if (std::exchange (menuOpened, false)) juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<Choice> (this)] { if (safe != nullptr && safe->ui.typingDone) safe->ui.typingDone(); });
+}
+Choice::Choice (Ui& u, const juce::String& id) : ui (u)
 {
     auto* p = dynamic_cast<juce::AudioParameterChoice*> (u.proc.apvts.getParameter (id));
     jassert (p != nullptr);
-    addItemList (p->choices, 1);
+    // The long modulation lists are grouped. The order, and so the parameter, stays the same.
+    using Heads = std::map<int, const char*>;
+    const bool route = id.startsWith ("mx"), target = route && id.endsWith ("_dst");
+    const Heads heads = target ? Heads { { 1, "Oscillators" }, { dCut1, "Filters" }, { dAmp, "Amp and LFOs" }, { dDist, "Effects" } }
+                      : route  ? Heads { { 1, "LFOs" }, { 4, "Envelopes" }, { 7, "Playing" }, { 12, "Macros" }, { 16, "Other" } } : Heads();
+    for (int i = 0; i < p->choices.size(); ++i)
+    {
+        if (target && i == dCut1) getRootMenu()->addColumnBreak();
+        if (const auto head = heads.find (i); head != heads.end()) addSectionHeading (head->second);
+        addItem (p->choices[i], i + 1);
+    }
+    setMouseClickGrabsKeyboardFocus (false);
     setTooltip (helpFor (id));
     setTitle (p->getName (60));
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (u.proc.apvts, id, *this);
@@ -186,6 +213,7 @@ Choice::Choice (Ui& u, const juce::String& id)
 
 Toggle::Toggle (Ui& u, const juce::String& id, const juce::String& t) : ToggleButton (t)
 {
+    setMouseClickGrabsKeyboardFocus (false);
     setTooltip (helpFor (id));
     setTitle (u.proc.apvts.getParameter (id)->getName (60));
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (u.proc.apvts, id, *this);

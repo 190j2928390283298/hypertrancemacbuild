@@ -1,9 +1,10 @@
 cmake_minimum_required(VERSION 3.22)
+# Has to come before project(), or CMake builds for the version of macOS it is running on.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 project(HypertranceSynth VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "Minimum macOS version")
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
@@ -34,6 +35,7 @@ juce_add_plugin(HypertranceSynth
     PLUGIN_CODE Ht99
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE        # without it, macOS never delivers typing to the preset name and search boxes
     VST3_CATEGORIES Instrument Synth
     AU_MAIN_TYPE kAudioUnitType_MusicDevice
     FORMATS ${HT_FORMATS})
