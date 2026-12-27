@@ -1248,6 +1248,7 @@ static Rendered refRender (const juce::MemoryBlock& state)
 }
 static void referenceProjects (const juce::File& dir, bool write)
 {
+    int byVoices = 0, byNoise = 0, byCore = 0;
     auto list = dir.getChildFile ("list.txt"); int same = 0, n = 0; juce::String out;
     if (write)
     {
@@ -1274,9 +1275,12 @@ static void referenceProjects (const juce::File& dir, bool write)
     {
         const auto bits = juce::StringArray::fromTokens (line, "|", {}); if (bits.size() < 3) continue;
         juce::MemoryBlock m; dir.getChildFile (bits[0]).loadFileAsData (m); ++n;
-        const bool ok = juce::String::toHexString ((juce::int64) fingerprint (refRender (m).audio)) == bits[1]; same += ok; check (ok, "older project sounds the same: " + bits[2]);
+        const bool ok = juce::String::toHexString ((juce::int64) fingerprint (refRender (m).audio)) == bits[1]; same += ok; if (ok) { check (true, ""); continue; }
+        Processor q; q.setStateInformation (m.getData(), (int) m.getSize());                      // version 13 centered three things. Anything else has to be as it was
+        auto even = [&] (const char* id) { return juce::roundToInt (q.value (id)) % 2 == 0; }; const bool voices = (q.value ("o1_on") > 0.5f && even ("o1_uni")) || (q.value ("o2_on") > 0.5f && even ("o2_uni")) || (q.value ("smp_on") > 0.5f && even ("smp_uni")), noise = q.value ("noise_width") > 0.001f && q.value ("noise_width") < 0.999f, core = q.value ("core_on") > 0.5f;
+        byVoices += voices; byNoise += noise; byCore += core; check (voices || noise || core, "older project sounds the same, or was off center: " + bits[2]);
     }
-    std::cout << "  " << same << " of " << n << " older projects are identical to the last bit" << std::endl;
+    std::cout << "  " << same << " of " << n << " older projects are identical to the last bit" << "; changed by even voices " << byVoices << ", noise width " << byNoise << ", Core " << byCore << std::endl;
 }
 static void dumpParams() { Patch d; forEachParam (d, [] (const ParamDef& q, float&) { std::cout << q.id << "|" << q.name << "|" << (int) q.type << "|" << q.min << "|" << q.max << "|" << q.def << "|" << q.centre << "|" << q.items.joinIntoString (",") << "|" << q.version << std::endl; }); }
 
@@ -1285,6 +1289,7 @@ static void dumpParams() { Patch d; forEachParam (d, [] (const ParamDef& q, floa
 #include "Version10.h"
 #include "Version11.h"
 #include "Version12.h"
+#include "Version13.h"
 
 int main (int argc, char** argv)
 {
@@ -1294,6 +1299,7 @@ int main (int argc, char** argv)
     if (args[0] == "--v10") { testVersion10 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--new12") { screens12 (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
     if (args[0] == "--v12") { testVersion12 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--v13") { testVersion13 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--sphere") { sphereCosts(); return 0; }
     if (args[0] == "--ball") { spherePicture (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
     if (args[0] == "--v11") { testVersion11 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
@@ -1330,6 +1336,8 @@ int main (int argc, char** argv)
     }
     if (args[0] == "--refwrite") { referenceProjects (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), true); return 0; }
     if (args[0] == "--refcheck") { referenceProjects (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), false); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--stages") { stageLeans(); return 0; }
+    if (args[0] == "--balance") { reportBalance (args.size() > 1 ? args[1].getIntValue() : 4, args.size() > 2 ? args[2] : juce::String()); return 0; }
     if (args[0] == "--params") { dumpParams(); return 0; }
     if (args.contains ("--levels")) { levels(); return 0; }
     if (args[0] == "--bank") { renderBank (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), args[2]); return 0; }
@@ -1400,7 +1408,7 @@ int main (int argc, char** argv)
     std::cout << "LFO shapes" << std::endl;         testShapes();
     std::cout << "Sampler" << std::endl;            testSampler();
     std::cout << "Sample files" << std::endl;       testSampleFiles();
-    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({}); testVersion12 ({});
+    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({}); testVersion12 ({}); testVersion13 ({});
     std::cout << passes << " passed, " << failures << " failed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

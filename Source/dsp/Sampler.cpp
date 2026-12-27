@@ -1,4 +1,5 @@
 #include "Sampler.h"
+#include "Primitives.h"
 
 namespace ht
 {
@@ -153,7 +154,7 @@ void SampleVoice::render (float* l, float* r, int n, const Patch::Smp& p, const 
             const float x = uni == 1 ? 0.0f : 2.0f * (float) u / (float) (uni - 1) - 1.0f; const bool centre = std::abs (x) < 1.01f / (float) uni;
             weight[u] = centre ? 1.0f : 0.05f + 0.95f * p.blend; energy += weight[u] * weight[u];
             semis[u] = x * (0.6f + 0.4f * std::abs (x)) * det * det + offset[u] * p.uPitch * p.uPitch * (uni > 1 ? 1.0f : 0.0f) + m.pitch + p.oct * 12 + p.semi + p.fine * 0.01f;
-            const float a = (((u & 1) ? -x : x) * width + 1) * 0.25f * kPi; gl[u] = std::cos (a) * 1.4142f; gr[u] = std::sin (a) * 1.4142f;
+            const float a = (unisonSide (u, uni, x) * width + 1) * 0.25f * kPi; gl[u] = std::cos (a) * 1.4142f; gr[u] = std::sin (a) * 1.4142f;
         }
         const float norm = 1.0f / std::sqrt (energy); for (int u = 0; u < uni; ++u) { gl[u] *= weight[u] * norm; gr[u] *= weight[u] * norm; }
 

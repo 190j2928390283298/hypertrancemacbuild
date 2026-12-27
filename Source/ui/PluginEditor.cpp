@@ -65,7 +65,7 @@ juce::Rectangle<int> BendReadout::area (Part p) const { return p == up ? juce::R
 BendReadout::Part BendReadout::partAt (juce::Point<int> p) const { for (auto k : { up, down }) if (area (k).contains (p)) return k; return none; }
 juce::String BendReadout::getTooltip()
 {
-    const auto k = held != none ? held : over; if (k == up || k == down) return juce::String ("How far the wheel raises the pitch: ").replace ("raises", k == up ? "raises" : "lowers") + juce::String (range (k == up)) + " semitones. Drag up or down to change it, or click for a list. The two ranges are independent.";
+    const auto k = held != none ? held : over; if (k == up || k == down) return juce::String ("How far the wheel raises the pitch: ").replace ("raises", k == up ? "raises" : "lowers") + juce::String (range (k == up)) + " semitones. Drag " + (k == up ? "up" : "down") + " for more, or click for a list. The two ranges are independent.";
     return "How far the wheel is bending the pitch, in semitones. 0.50 is half a semitone, or 50 cents. Above and below are the furthest it can go.";
 }
 void BendReadout::mouseMove (const juce::MouseEvent& e)
@@ -87,7 +87,9 @@ void BendReadout::mouseDown (const juce::MouseEvent& e)
 void BendReadout::mouseDrag (const juce::MouseEvent& e)
 {
     if (held == none) return;
-    const int st = juce::jlimit (0, kMost, grabbed + juce::roundToInt ((float) -e.getDistanceFromDragStartY() / 9.0f)); if (st == range (held == up)) return;      // up is always more
+    e.source.enableUnboundedMouseMovement (true, true);                                                         // the lower one often sits near the bottom of the screen: the drag goes on past the edge
+    const float away = (float) e.getDistanceFromDragStartY() * (held == up ? -1.0f : 1.0f);                    // each range grows the way it bends: up for the upper, down for the lower
+    const int st = juce::jlimit (0, kMost, grabbed + juce::roundToInt (away / 9.0f)); if (st == range (held == up)) return;
     if (! std::exchange (turned, true)) ui.proc.beginEdit();
     setRange (held == up, st);
 }
@@ -105,7 +107,7 @@ void BendReadout::choose (bool isUp)
 void BendReadout::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     const auto k = partAt (e.getPosition()); if (k == none || held != none || ui.proc.prefs->wheel.load() == 0 || std::abs (w.deltaY) < 1.0e-4f) return;
-    const int st = range (k == up) + ((w.isReversed ? -w.deltaY : w.deltaY) > 0 ? 1 : -1); if (st < 0 || st > kMost) return;
+    const int st = range (k == up) + (((w.isReversed ? -w.deltaY : w.deltaY) > 0) == (k == up) ? 1 : -1); if (st < 0 || st > kMost) return;
     if (wheelAge <= 0) ui.proc.beginEdit();                                                         // a turn of the wheel is one step to undo
     wheelAge = 20; setRange (k == up, st);
 }

@@ -13,6 +13,10 @@ inline float fastTanh (float x) noexcept
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
+// Which side a unison voice goes to. x is its place from the lowest (-1) to the highest (1). Sides alternate, and the voices that mirror
+// each other around the middle always get opposite sides, so any number of voices balances. (Up to version 12 even numbers leaned left.)
+inline float unisonSide (int voice, int voices, float x) noexcept { return (juce::jmin (voice, voices - 1 - voice) & 1) ? -x : x; }
+
 // Delay-Attack-Hold-Decay-Sustain-Release with optional looping.
 struct Envelope
 {

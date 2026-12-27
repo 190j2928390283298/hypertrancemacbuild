@@ -43,7 +43,7 @@ public:
 
 private:
     struct Channel { alignas (16) float ic1[kBands] = {}, ic2[kBands] = {}; float low[2] = {}, wetLow[2] = {}, tilt = 0, back = 0, dc = 0; };
-    float sr = 44100, x = 0.5f, y = 0.5f, active = 0, inPower = 0, outPower = 0, match = 1, alive = 0, delayLength = 0;
+    float sr = 44100, x = 0.5f, y = 0.5f, active = 0, inPower = 0, outPower = 0, match = 1, alive = 0, delayLength = 0, sideIn[2] = {}, sideOut[2] = {}, tip = 1;      // tip: evens out the two sides, left up and right down
     float gainNow[2][kBands] = {}, dryNow = 1, fbNow = 0;
     bool fresh = true, wasDouble = true; int placed = 0;
     double phase = 0;

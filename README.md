@@ -53,7 +53,7 @@ Then rescan plugins in your DAW.
 | Reorder effects | Drag a window by its title bar |
 | Send a pattern to the DAW | Drag **Drag MIDI to DAW** onto a track |
 | Play notes from the computer keyboard | Switch on **Type to play**, left of the piano. A to ; are the white keys, W to P the black ones |
-| Set how far the wheel bends | Beside the wheel, drag the number above (up) or below (down), up to 12 semitones each, or click it for a list. Right-click sets both |
+| Set how far the wheel bends | Beside the wheel, drag the upper number up or the lower number down for more, up to 12 semitones each, or click it for a list. Right-click sets both |
 | Bend by an exact amount | Watch the number beside the pitch wheel, in semitones. Hold Shift while dragging for fine control |
 | Replay the intro | Click the HYPERTRANCE logo |
 | Turn the intro or its sound off, change the window size, tune the synth, set up MIDI and CPU use | **Options** |
@@ -143,13 +143,15 @@ There are seventeen kinds of distortion. The knobs change with the kind. All are
 
 **Options** opens a window of its own. Each group says where its settings are kept: on this computer, with the sound, or with the project. **Starting sound** makes the present sound the one that Init and every new instance begin with.
 
-### Projects and presets from versions 1 to 11
+### Projects and presets from versions 1 to 12
 
-They sound exactly as before. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets and projects saved with this version cannot be read correctly by older versions if they use anything new.
+They sound as before, with one exception below. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets and projects saved with this version cannot be read correctly by older versions if they use anything new.
 
 Two things to know. Old projects open with the sequencer on **Continue**, which is how it always worked; new instances start on **Retrigger**. And the sequencer now has up to 64 steps instead of 32: if your DAW automates **Steps** itself, set that automation again.
 
 Presets are now saved as `.hrt` files, whatever they are for. Files from earlier versions (`.htpatch`, `.htseq` and so on) are listed and load as before, and are never changed: saving under the same name makes a new `.hrt` file beside the old one. While both are there, the list shows the new one.
+
+Version 13 centers three things that leaned to one side: an even number of unison voices, the Engine Core, and **Noise width** between 0 and 100 %. Projects and presets of yours that use them are centered too, which is the one way in which they sound different from before.
 
 Many built-in sounds were replaced in version 12. Projects are not affected, because a project keeps its own copy of the sound.
 
@@ -251,7 +253,7 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*` `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
 | `Assets/` | Fonts and rendered artwork embedded in the plugin |
 | `Artwork/` | Scripts that made them: `make_font.py` (bitmap font), `render.py` and `finish.py` (chrome artwork, needs Blender's `bpy` module). Not needed to build |
-| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` and `Version12.h` what those versions changed |
+| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` to `Version13.h` what those versions changed |
 
 To add a parameter, add a field and one line in `Params.h`. It then appears in the host, presets and undo automatically.
 

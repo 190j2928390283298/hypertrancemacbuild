@@ -17,6 +17,8 @@ namespace
     constexpr float kVowel[4][5] = { { 310, 830, 2240, 3300, 4300 }, { 740, 1130, 2500, 3400, 4600 }, { 540, 1850, 2550, 3500, 4700 }, { 285, 2300, 3050, 3750, 4950 } };     // oo ah eh ee
     constexpr float kVowelLevel[4][5] = { { 1.0f, 0.60f, 0.22f, 0.12f, 0.06f }, { 1.0f, 0.85f, 0.42f, 0.25f, 0.12f }, { 0.9f, 0.80f, 0.60f, 0.35f, 0.18f }, { 0.8f, 0.75f, 0.70f, 0.50f, 0.25f } };
 
+    inline float trimFor (float own, float other) noexcept { return own > 1.0e-9f ? std::sqrt (0.5f * (own + other) / own) : 1.0f; }
+
     // The feedback of each character: delay in cycles of the note, and its sign and strength
     constexpr float kLoop[4] = { 0.5f, 0.25f, 0.618f, 1.0f }, kLoopGain[4] = { -0.95f, 0.35f, 0.75f, 1.0f };
 }
@@ -89,7 +91,7 @@ void EngineCore::reset()
     over.reset(); overDry.reset();
     for (auto& c : ch) c = {};
     for (auto& d : line) d.clear();
-    active = inPower = outPower = alive = delayLength = 0; match = 1; fresh = true;
+    active = inPower = outPower = alive = delayLength = 0; match = tip = 1; for (int c = 0; c < 2; ++c) sideIn[c] = sideOut[c] = 0; fresh = true;
     for (auto& e : energy) e = 0;
     level = 0;
 }
@@ -126,6 +128,10 @@ void EngineCore::process (float* l, float* r, int n, const Patch& patch, const f
     const auto set = bands (x, y, amount, root, tune);
     alignas (16) float a1[2][K], a2[2][K], a3[2][K], kk[2][K], from[2][K], step[2][K];
     const int total = twice ? n * 2 : n;
+    // The strongest resonator leans right and the next ones cannot quite make up for it, so both sides are trimmed to carry the same: the width stays, the lean goes.
+    float carried[2] = {};
+    for (int c = 0; c < 2; ++c) for (int b = 0; b < K; ++b) { const float w = b == 0 ? 0.0f : ((b & 1) != 0) == (c == 1) ? p.spread : -p.spread; const auto& s = set[(size_t) b]; carried[c] += juce::square (s.gain * (1 + 0.45f * w)) * 1.0f / s.q; }
+    const float trim[2] = { trimFor (carried[0], carried[1]), trimFor (carried[1], carried[0]) };
     for (int c = 0; c < 2; ++c)
         for (int b = 0; b < K; ++b)
         {
@@ -133,7 +139,7 @@ void EngineCore::process (float* l, float* r, int n, const Patch& patch, const f
             const float hz = juce::jlimit (20.0f, rate * 0.40f, set[(size_t) b].hz * (1 + 0.028f * w * side));
             const float g = std::tan (juce::MathConstants<float>::pi * hz / rate), damp = 1 / juce::jlimit (0.7f, 140.0f, set[(size_t) b].q);
             a1[c][b] = 1 / (1 + g * (g + damp)); a2[c][b] = g * a1[c][b]; a3[c][b] = g * a2[c][b]; kk[c][b] = damp;
-            const float goal = set[(size_t) b].gain * (1 + 0.45f * w * side);
+            const float goal = set[(size_t) b].gain * (1 + 0.45f * w * side) * trim[c];
             from[c][b] = fresh ? goal : gainNow[c][b]; step[c][b] = (goal - from[c][b]) / (float) total; gainNow[c][b] = goal;
         }
     const float pos = clamp01 (x) * 3; const int ia = juce::jmin (2, (int) pos); const float it = pos - (float) ia;
@@ -146,7 +152,8 @@ void EngineCore::process (float* l, float* r, int n, const Patch& patch, const f
     const float bright = std::exp2 (p.tone * 1.6f), dark = 1 / bright;
 
     float dl[kFxChunk], dr[kFxChunk]; std::copy (l, l + n, dl); std::copy (r, r + n, dr);
-    float inSum = 0; for (int i = 0; i < n; ++i) inSum += l[i] * l[i] + r[i] * r[i];
+    float inSide[2] = {}; for (int i = 0; i < n; ++i) { inSide[0] += l[i] * l[i]; inSide[1] += r[i] * r[i]; }
+    const float inSum = inSide[0] + inSide[1];
     alive = inSum > 2.0e-8f * (float) n ? 1.0f : alive * std::exp (-dt / 0.25f);       // feedback dies away once nothing comes in, so it never drones on
 
     // --- sound --------------------------------------------------------------
@@ -196,20 +203,26 @@ void EngineCore::process (float* l, float* r, int n, const Patch& patch, const f
 
     // --- level --------------------------------------------------------------
     // Whatever the resonators do to the volume is taken out again slowly, so moving across the sphere changes the character and not the loudness.
-    float outSum = 0; for (int i = 0; i < n; ++i) outSum += l[i] * l[i] + r[i] * r[i];
+    float outSide[2] = {}; for (int i = 0; i < n; ++i) { outSide[0] += l[i] * l[i]; outSide[1] += r[i] * r[i]; }
+    const float outSum = outSide[0] + outSide[1];
     const float follow = 1 - std::exp (-dt / 0.12f);
     inPower += follow * (inSum / (float) n - inPower); outPower += follow * (outSum / (float) n - outPower);
+    // The two sides are evened out as well. Which harmonics meet a resonator differs from side to side and note to note, so a sound that comes in centered goes out centered, and one that is panned stays panned.
+    const float slow = 1 - std::exp (-dt / 0.2f), tip0 = tip;
+    for (int c = 0; c < 2; ++c) { sideIn[c] += slow * (inSide[c] / (float) n - sideIn[c]); sideOut[c] += slow * (outSide[c] / (float) n - sideOut[c]); }
+    if (inPower > 1.0e-7f) tip += (1 - std::exp (-dt / 0.03f)) * (juce::jlimit (0.25f, 4.0f, std::pow ((sideIn[0] + 1.0e-9f) * (sideOut[1] + 1.0e-9f) / ((sideIn[1] + 1.0e-9f) * (sideOut[0] + 1.0e-9f)), 0.25f)) - tip);
     const float match0 = match;
-    if (inPower > 1.0e-7f) match += (1 - std::exp (-dt / 0.03f)) * (juce::jlimit (0.05f, 3.5f, std::sqrt (inPower / juce::jmax (1.0e-9f, outPower))) - match);
+    const float even = (sideOut[0] * tip * tip + sideOut[1] / (tip * tip) + 1.0e-9f) / (sideOut[0] + sideOut[1] + 1.0e-9f);      // what that does to the loudness
+    if (inPower > 1.0e-7f) match += (1 - std::exp (-dt / 0.03f)) * (juce::jlimit (0.05f, 3.5f, std::sqrt (inPower / juce::jmax (1.0e-9f, outPower * even))) - match);
     const float fade = (float) n / (0.008f * sr), active0 = active;
     active = on ? juce::jmin (1.0f, active + fade) : juce::jmax (0.0f, active - fade);
     const float gain = juce::Decibels::decibelsToGain (p.out);
     float top = 0, check = 0;
     for (int i = 0; i < n; ++i)
     {
-        const float t = (float) (i + 1) / (float) n, g = gain * (match0 + (match - match0) * t), w = p.mix * (active0 + (active - active0) * t);
+        const float t = (float) (i + 1) / (float) n, g = gain * (match0 + (match - match0) * t), w = p.mix * (active0 + (active - active0) * t), k = tip0 + (tip - tip0) * t;
         auto soft = [] (float v) { const float a = std::abs (v); return a < 0.8f ? v : (v < 0 ? -1.0f : 1.0f) * (0.8f + 0.7f * fastTanh ((a - 0.8f) / 0.7f)); };       // sudden peaks round off before they get far
-        l[i] = dl[i] + w * (soft (l[i] * g) - dl[i]); r[i] = dr[i] + w * (soft (r[i] * g) - dr[i]);
+        l[i] = dl[i] + w * (soft (l[i] * g * k) - dl[i]); r[i] = dr[i] + w * (soft (r[i] * g / k) - dr[i]);
         top = juce::jmax (top, std::abs (l[i]), std::abs (r[i])); check += l[i] + r[i];
     }
     if (! std::isfinite (check)) { std::copy (dl, dl + n, l); std::copy (dr, dr + n, r); reset(); return; }

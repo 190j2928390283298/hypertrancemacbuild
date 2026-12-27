@@ -458,7 +458,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
             const float x = uni == 1 ? 0.0f : 2.0f * (float) u / (float) (uni - 1) - 1.0f;
             const float bent = curve == 0 ? x * (0.6f + 0.4f * std::abs (x)) : curve == 1 ? x : x * std::abs (x);      // uneven spacing avoids audible beating patterns
             inc[u] = inc0[o] * semis (bent * cents * 0.01f);
-            const float side = fan ? x : (u & 1) ? -x : x;                                 // alternate sides so pitch is balanced across the stereo field
+            const float side = fan ? x : unisonSide (u, uni, x);                                // alternate sides so pitch is balanced across the stereo field
             const float a = (side * q.spread + 1.0f) * 0.25f * kPi;
             gl[u] = std::cos (a) * weight[u] * norm;
             gr[u] = std::sin (a) * weight[u] * norm;
@@ -567,6 +567,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     float ramp[5], stepG[5];
     for (int k = 0; k < 5; ++k) { ramp[k] = v.gain[k]; stepG[k] = (targets[k] - v.gain[k]) / (float) n; v.gain[k] = targets[k]; }
 
+    const float nw = p.voicing.noiseWidth, noiseEven = 1 / std::sqrt ((1 - nw) * (1 - nw) + nw * nw);          // a blend of two noises is quieter than either: this keeps the right side as loud as the left
     for (int i = 0; i < n; ++i)
     {
         for (int k = 0; k < 5; ++k) ramp[k] += stepG[k];
@@ -583,7 +584,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
             if (p.voicing.noiseWidth > 0.001f)
             {
                 v.noiseRight += noiseCoef * (rng.nextFloat() * 2.0f - 1.0f - v.noiseRight);
-                aside = ramp[3] * p.voicing.noiseWidth * (v.noiseRight - v.noiseState) * 0.8f;           // 0: the same noise on both sides, 1: two separate ones
+                aside = ramp[3] * (noiseEven * (v.noiseState + p.voicing.noiseWidth * (v.noiseRight - v.noiseState)) - v.noiseState) * 0.8f;     // 0: the same noise on both sides, 1: two separate ones
             }
             centre += ramp[3] * v.noiseState * 0.8f;
         }
