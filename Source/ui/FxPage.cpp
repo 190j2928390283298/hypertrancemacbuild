@@ -1,4 +1,5 @@
 #include "FxPage.h"
+#include "Skin.h"
 
 namespace ht
 {
@@ -15,6 +16,7 @@ FxCard::FxCard (Ui& u, int index)
     effect.setTooltip ("The effect in this unit. Any unit can hold any effect, more than once if you like. Settings are remembered when you change back.");
     effect.setTitle ("Effect in unit " + unitName (unit));
     effect.onChange = [this] { if (const int next = effect.getSelectedId() - 1; next >= 0 && next != ui.proc.fxIn (unit)) { ui.proc.setFx (unit, next); tick(); } };
+    on.onClick = [this] { showName(); };                   // shown at once, not at the next look. Nothing may be rebuilt here: the switch's own connection is in use
     rebuild();
 }
 
@@ -98,16 +100,25 @@ void FxCard::paint (juce::Graphics& g)
         titleSlot (b, { (float) getWidth() - 65, 4, 61, 15 });
         if (id != fxEmpty) well (b, deck.toFloat().expanded (2, 1));
     });
-    drawText (g, juce::String (position + 1).paddedLeft ('0', 2), { 13, 3, 16, 16 }, 10, lit() ? titleValue : titleOff, juce::Justification::centredLeft, true);
+    // Off looks as it does for an oscillator: the title goes dark, and the number and the name with it
+    const float lamp = lights.aim (0, lit() ? 1.0f : 0.0f, motion::kLampOn * 2, motion::kLampOff);
+    if (id != fxEmpty) skin().asleep (g, getLocalBounds().toFloat().reduced (1), 1 - lamp, 20, 0.30f);
+    if (lit()) { const juce::Rectangle<float> tag (9, 4, 18, 14); g.setColour (volt); g.fillRect (tag); g.setColour (ice); g.fillRect (tag.withHeight (1)); }
+    drawText (g, juce::String (position + 1).paddedLeft ('0', 2), { 9, 3, 18, 16 }, 10, lit() ? juce::Colours::white : juce::Colour (0xff56627c), juce::Justification::centred, true);
     g.setOpacity (1);
     paintGraph (g, graph.toFloat());
     if (id == fxEmpty) return;
-    if (const float lamp = lights.aim (0, lit() ? 1.0f : 0.0f, motion::kLampOn * 2, motion::kLampOff); lamp < 1) { g.setColour (veil.withMultipliedAlpha (1 - lamp)); g.fillRect (graph.toFloat().reduced (2)); }
+    if (lamp < 1) { g.setColour (veil.withMultipliedAlpha (1 - lamp)); g.fillRect (graph.toFloat().reduced (2)); }
 }
 
+void FxCard::showName()
+{
+    if (const int s = lit() ? 1 : 0; s != named) { named = s; effect.setColour (juce::ComboBox::textColourId, s ? juce::Colours::white : juce::Colour (0xff66728a)); repaint(); }
+}
 void FxCard::tick()
 {
     if (const int now = ui.proc.fxIn (unit); now != id || (now == fxDist && (int) val ("type") != dist)) rebuild();
+    showName();
     if (id == fxEmpty) return;
     std::vector<float> now { lit() ? 1.0f : 0.0f };
     for (int c = 0; c < (int) fxType (id).controls.size(); ++c) now.push_back (ui.proc.fxValue (unit, c));

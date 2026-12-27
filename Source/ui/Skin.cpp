@@ -230,25 +230,22 @@ void Skin::knob (juce::Graphics& g, juce::Point<float> c, float d, const KnobSta
 {
     const float R = d * 0.5f - 0.5f;
     constexpr float a0 = juce::MathConstants<float>::pi * 1.25f, a1 = juce::MathConstants<float>::pi * 2.75f;
-    const float v = s.value, zero = s.zero, target_ = s.target, now = s.now;
-    const bool bipolar = s.bipolar, modded = s.modded;
+    const float v = s.value, zero = s.zero;
+    const bool bipolar = s.bipolar, modded = s.mod != nullptr && s.mod->count > 0;
     const auto accent = s.isDepth ? violet : volt;
     const int n = d > 80 ? 41 : d > 52 ? 27 : 19;
     const float len = d > 80 ? 8.0f : d > 52 ? 5.0f : 4.0f, thick = d > 80 ? 3.2f : 2.4f;
     int lit0 = juce::roundToInt (juce::jmin (v, zero) * (float) (n - 1)), lit1 = juce::roundToInt (juce::jmax (v, zero) * (float) (n - 1));
-    const int m0 = juce::roundToInt (juce::jmin (v, target_) * (float) (n - 1)), m1 = juce::roundToInt (juce::jmax (v, target_) * (float) (n - 1));
-    const int here = juce::roundToInt (v * (float) (n - 1)), dot = juce::roundToInt (now * (float) (n - 1));
+    const int here = juce::roundToInt (v * (float) (n - 1));
 
     g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillEllipse (c.x - R, c.y - R, R * 2, R * 2);
     for (int i = 0; i < n; ++i)
     {
         const float a = a0 + (a1 - a0) * (float) i / (float) (n - 1);
-        const bool on = i >= lit0 && i <= lit1 && ! (lit0 == lit1 && ! bipolar);
+        const bool on = ! s.dark && i >= lit0 && i <= lit1 && ! (lit0 == lit1 && ! bipolar);
         auto col = juce::Colour (0xff222c42);
         if (on) col = accent.interpolatedWith (ice, 0.35f * (float) i / (float) n);
-        if (modded && i >= m0 && i <= m1 && ! on) col = violet.withMultipliedBrightness (0.75f);
-        if (i == here && (on || bipolar)) col = ice;
-        if (modded && i == dot) col = juce::Colours::white;
+        if (i == here && ! s.dark && (on || bipolar)) col = ice;
         g.setColour (col);
         g.drawLine ({ c.getPointOnCircumference (R - len, a), c.getPointOnCircumference (R, a) }, thick);
     }
@@ -265,7 +262,52 @@ void Skin::knob (juce::Graphics& g, juce::Point<float> c, float d, const KnobSta
     core.addRectangle (-w * 0.5f, -cap * 0.92f, w, cap * 0.58f);
     const auto turn = juce::AffineTransform::rotation (a).translated (c.x, c.y);
     g.setColour (juce::Colour (0xff05070c)); g.fillPath (slot, turn);
-    g.setColour (juce::Colour (0xffd6f1ff)); g.fillPath (core, turn);
+    g.setColour (juce::Colour (s.dark ? 0xff59657d : 0xffd6f1ff)); g.fillPath (core, turn);
+    if (modded) knobMod (g, c, R, cap, s);
+}
+
+// The range lies on the ring as a band in the colour of its source. While it plays, light runs along the band from the
+// knob's own setting to where the value is now, with a tail behind it, and a second pointer turns on the cap.
+std::array<juce::Rectangle<float>, 2> Skin::knobTags (juce::Point<float> c, float R, const ModLook& m)
+{
+    if (m.discreet || m.count == 0) return {};
+    auto width = [] (const juce::String& t) { return t.isEmpty() ? 0.0f : std::ceil (textWidth (t, 10, true)) + 4; };
+    const float w1 = width (m.tag), w2 = width (m.tag2), y = std::floor (c.y + R - (R > 38 ? 11.0f : 9.0f)), x = std::floor (c.x - (w1 + (w2 > 0 ? w2 + 1 : 0)) * 0.5f);
+    return { juce::Rectangle<float> (x, y, w1, 10), w2 > 0 ? juce::Rectangle<float> (x + w1 + 1, y, w2, 10) : juce::Rectangle<float>() };
+}
+void Skin::knobMod (juce::Graphics& g, juce::Point<float> c, float R, float cap, const KnobState& s) const
+{
+    const auto& m = *s.mod; constexpr float a0 = juce::MathConstants<float>::pi * 1.25f, sweep = juce::MathConstants<float>::pi * 1.5f;
+    const float w = m.discreet ? 2.0f : R > 38 ? 4.2f : 3.0f, r = R - w * 0.5f + 0.5f; const auto round = juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::butt);
+    auto arc = [&] (float from, float to) { juce::Path p; if (to < from) std::swap (from, to); p.addCentredArc (c.x, c.y, r, r, 0, a0 + sweep * from, a0 + sweep * juce::jmax (to, from + 0.004f), true); return p; };
+    const auto range = arc (m.from, m.to);
+    g.setColour (juce::Colours::black.withAlpha (0.85f)); g.strokePath (range, juce::PathStrokeType (w + 1.6f));
+    g.setColour (m.colour.withMultipliedBrightness (0.55f + 0.25f * m.glow)); g.strokePath (range, round);
+    if (m.count > 1) { juce::Path p; p.addCentredArc (c.x, c.y, r - w * 0.5f + 0.6f, r - w * 0.5f + 0.6f, 0, a0 + sweep * juce::jmin (m.from, m.to), a0 + sweep * juce::jmax (m.from, m.to), true); g.setColour (m.second); g.strokePath (p, juce::PathStrokeType (1.2f)); }
+    if (m.glow > 0.01f)
+    {
+        g.setColour (m.colour.withAlpha (0.55f + 0.45f * m.glow)); g.strokePath (arc (s.value, m.now), round);
+        if (std::abs (m.now - m.was) > 0.006f) { g.setColour (m.colour.interpolatedWith (juce::Colours::white, 0.6f).withAlpha (0.9f * m.glow)); g.strokePath (arc (m.was, m.now), round); }
+        const float a = a0 + sweep * m.now; const auto head = c.getPointOnCircumference (r, a);
+        if (! m.discreet) light::bloom (g, head, R * 0.42f + 3, m.colour, 0.85f * m.glow);
+        g.setColour (juce::Colours::white.withAlpha (0.25f + 0.75f * m.glow)); g.fillEllipse (juce::Rectangle<float> (w + 1.6f, w + 1.6f).withCentre (head));
+        g.setColour (m.colour.withAlpha (0.9f * m.glow)); g.drawLine ({ c.getPointOnCircumference (cap * 0.46f, a), c.getPointOnCircumference (cap * 0.94f, a) }, juce::jmax (1.6f, cap * 0.10f));
+    }
+    if (m.discreet) return;
+    // The tags sit in the gap of the ring, where they hide neither the range nor the light
+    const auto places = knobTags (c, R, m);
+    auto tag = [&] (const juce::String& t, juce::Rectangle<float> q, juce::Colour col)
+    {
+        if (t.isEmpty()) return;
+        g.setColour (juce::Colours::black); g.fillRect (q.expanded (1)); g.setColour (col.withMultipliedBrightness (0.35f + 0.65f * m.glow)); g.fillRect (q);
+        drawText (g, t, q, 10, m.glow > 0.4f ? juce::Colours::black : juce::Colours::white, juce::Justification::centred, true);
+    };
+    tag (m.tag, places[0], m.colour); tag (m.tag2, places[1], m.second);
+    if (m.link > 0.01f)                                   // its source is under the mouse
+    {
+        const float q = R + 1.5f, k = 7; g.setColour (m.colour.withAlpha (m.link));
+        for (int i = 0; i < 4; ++i) { const float px = c.x + (i & 1 ? q : -q), py = c.y + (i & 2 ? q : -q), dx = i & 1 ? -k : k, dy = i & 2 ? -k : k; g.fillRect (juce::Rectangle<float> ({ px, py }, { px + dx, py + (dy > 0 ? 2.0f : -2.0f) })); g.fillRect (juce::Rectangle<float> ({ px, py }, { px + (dx > 0 ? 2.0f : -2.0f), py + dy })); }
+    }
 }
 
 void Skin::fader (juce::Graphics& g, juce::Rectangle<float> r, const FaderState& s) const
@@ -401,14 +443,14 @@ void Skin::blackKey (juce::Graphics& g, juce::Rectangle<float> r, bool down, boo
     g.setColour (juce::Colours::white.withAlpha (over ? 0.6f : 0.35f)); g.fillRect (f.getX(), f.getY(), 1.0f, f.getHeight()); g.fillRect (f.getX(), f.getBottom() - 1, f.getWidth(), 1.0f);
 }
 
-// Cable families stay inside the plugin's palette: blue for LFOs, ice for envelopes,
-// grey for playing gestures, violet for macros, white for the sequencer, steel for the rest.
+// Each LFO and each envelope has a colour of its own, warm for LFOs and green to gold for envelopes, none of them the blue
+// that means "value". Grey for playing gestures, violet-blue for macros, white for the sequencer, steel for the rest.
 juce::Colour Skin::cable (int s) const
 {
-    if (s >= 1 && s <= 3)   return juce::Colour (0xff2b57f0);
-    if (s >= 4 && s <= 6)   return juce::Colour (0xff5cb4dc);
+    static constexpr juce::uint32 own[] = { 0xffb07bff, 0xffff5fc8, 0xffff8a5c, 0xff3fe0b0, 0xffa6e84a, 0xffffcb45 };
+    if (s >= 1 && s <= 6)   return juce::Colour (own[s - 1]);
     if (s >= 7 && s <= 11)  return juce::Colour (0xff8b99b0);
-    if (s >= 12 && s <= 15) return juce::Colour (0xff8a5fe0);
+    if (s >= 12 && s <= 15) return juce::Colour (0xff7d8cff);
     if (s == 16)            return juce::Colour (0xffdfe8f4);
     return juce::Colour (0xff46536b);
 }
@@ -498,5 +540,13 @@ void Skin::dialog (juce::Graphics& g, juce::Rectangle<float> r, const juce::Stri
     chromeText (g, title, banner.reduced (18, 0), 25, juce::Justification::centredLeft);
 }
 
+void Skin::asleep (juce::Graphics& g, juce::Rectangle<float> r, float t, float th, float body) const
+{
+    if (t < 0.01f) return;
+    const auto bar = r.reduced (3).withHeight (th - 2);
+    g.setColour (juce::Colour (0xff0b0e16).withAlpha (0.90f * t)); g.fillRect (bar);
+    g.setColour (steel.withAlpha (0.30f * t)); for (float y = bar.getY() + 3; y < bar.getBottom() - 3; y += 3) g.fillRect (bar.getX() + 118, y, bar.getWidth() - 122, 1.0f);
+    g.setColour (juce::Colours::black.withAlpha (body * t)); g.fillRect (r.withTrimmedTop (th + 2).reduced (2, 0).withTrimmedBottom (2));
+}
 void Skin::emptyBay (juce::Graphics&, juce::Rectangle<float>) const {}
 } // namespace ht::theme

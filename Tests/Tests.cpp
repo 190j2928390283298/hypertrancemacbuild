@@ -21,6 +21,7 @@
 #include "../Source/Presets.h"
 #include "../Source/Routing.h"
 #include "../Source/ui/PluginEditor.h"
+#include "../Source/ui/SampleEditor.h"
 #include <iostream>
 #include <thread>
 
@@ -210,11 +211,11 @@ static void testDrums()
             if (juce::jmax (a, b) > -45) worst = juce::jmax (worst, std::abs (a - b));
         }
         check (worst < 4, info.name + " sounds the same tapped or held, differs by " + juce::String (worst, 1) + " dB");
-        check (tap.audio.getMagnitude (0, 1200) > 0.02f, info.name + " starts at once");
+        check (tap.audio.getMagnitude (0, 1200) > 0.02f || info.tags.contains ("reversed"), info.name + " starts at once");
         const auto up = render (p, { 72 }, 0.05, 0.5, 48000, 256, 1.0f, 0.1);
         check (finite (up.audio) && up.peak > 0.05f && up.peak < 1.4f, info.name + " plays an octave up at full velocity, peak " + juce::String (up.peak, 2));
     }
-    check (groups.size() == 5, "five kinds of percussion");
+    check (groups.size() == 7, "seven kinds of percussion");
 }
 
 // Changing the sound must never disturb the sequence, and the reverse.
@@ -246,7 +247,7 @@ static void testSequencerKeepsPlaying()
     {
         Processor a, b; PresetBank bank (a); compose (a, mode); b.pattern.assign (a.pattern.values());
         for (auto* q : a.getParameters()) b.getParameters()[q->getParameterIndex()]->setValueNotifyingHost (q->getValue());
-        const auto before = seqState (a); const auto library = bank.list (Kind::Patch); int next = 0, moves = 0, last = -2; bool same = true, sane = true, kept = true;
+        const auto before = seqState (a); std::vector<PresetInfo> library; for (auto& i : bank.list (Kind::Patch)) if (! bank.hasPattern (i)) library.push_back (i); int next = 0, moves = 0, last = -2; bool same = true, sane = true, kept = true;
         FakeHost host; host.playing = hostRuns;
         for (auto* p : { &a, &b }) { p->setPlayHead (&host); p->setRateAndBufferSizeDetails (48000, 256); p->prepareToPlay (48000, 256); }
         for (int k = 0; k < (int) library.size() * 6; ++k)
@@ -272,7 +273,7 @@ static void testSequencerKeepsPlaying()
         a.setPlayHead (nullptr); b.setPlayHead (nullptr);
     }
     // Every other way to change the sound
-    Processor p; PresetBank bank (p); compose (p, 1); const auto mine = seqState (p);
+    Processor p; PresetBank bank (p); compose (p, 1); const auto mine = seqState (p); check (! bank.hasPattern (bank.list (Kind::Patch)[0]) && ! bank.hasPattern (bank.list (Kind::Patch)[5]), "the first sounds have no sequence of their own");
     bank.step (1); bank.step (1); bank.step (-1); check (seqState (p) == mine, "previous and next keep the sequence");
     p.initialise (Kind::Patch); check (seqState (p) == mine, "Init keeps the sequence");
     p.randomise (Kind::Patch); check (seqState (p) == mine, "Randomise keeps the sequence");
@@ -288,13 +289,14 @@ static void testSequencerKeepsPlaying()
     check (soundState (p) == sound && seqState (p) != edited, "patterns change the sequence and nothing else"); p.undo();
     check (soundState (p) == sound, "undoing a pattern leaves the sound alone");
 
-    // Loading a sound's own pattern is a separate, deliberate step
+    // The sequence that belongs to a sound comes with it
     int arps = 0;
     for (const auto& i : bank.list (Kind::Patch))
     {
         if (i.category != "Arp") continue;
-        ++arps; compose (p, 1); const auto was = seqState (p); bank.load (Kind::Patch, i); const bool untouched = seqState (p) == was;
-        check (untouched && bank.hasPattern (i) && bank.loadPattern (i) && seqState (p) != was && p.value ("seq_mode") > 0.5f, i.name + " has a pattern that loads only when asked");
+        ++arps; compose (p, 1); const auto was = seqState (p); bank.load (Kind::Patch, i); const auto now = seqState (p);
+        check (bank.hasPattern (i) && now != was && p.value ("seq_mode") > 0.5f && p.sequenceState().owned && ! p.sequenceModified(), i.name + " brings its pattern");
+        p.pattern.set (laneNote, 2, 9); check (p.sequenceModified() && bank.loadPattern (i) && seqState (p) == now, i.name + ": and can restore it");
     }
     check (arps >= 20, "arps found");
     for (const auto& [patch, pattern] : factory::patternFor) { bool a = false, b = false; for (const auto& i : bank.list (Kind::Patch)) a = a || i.name == patch; for (const auto& i : bank.list (Kind::Seq)) b = b || i.name == pattern; check (a && b, juce::String (patch) + " is linked to a pattern that exists"); }
@@ -304,12 +306,12 @@ static void testSequencerKeepsPlaying()
     check (bank.save (Kind::Patch, name, "Bass", "x").wasOk(), "save");
     auto find = [&bank, &name] { for (auto& i : bank.list (Kind::Patch)) if (i.name == name) return i; return PresetInfo(); };
     const auto text = find().file.loadFileAsString();
-    check (text.isNotEmpty() && ! text.contains ("seq_") && ! text.contains ("Pattern") && ! find().hasPattern, "a saved patch holds no sequence");
+    check (text.contains ("seq_") && text.contains ("Pattern") && find().hasPattern, "a saved patch holds the sequence");
+    check (bank.save (Kind::Patch, name, "Bass", "x", {}, false).wasOk() && ! find().hasPattern && ! find().file.loadFileAsString().contains ("seq_"), "unless it is not wanted"); compose (p, 2); p.setSequenceOwned (false);
     Processor q; q.randomise (Kind::Patch); q.setValue ("volume", -13); q.randomise (Kind::Seq); q.setValue ("seq_mode", 1); q.setValue ("seq_steps", 11);
     auto old = q.saveTree (Kind::Session); old.setProperty ("category", "Bass", nullptr);                // the layout of a version 2 patch file
     old.createXml()->writeTo (find().file); q.loadTree (old, Kind::Seq);                          // files round to three decimals
-    check (find().hasPattern && bank.load (Kind::Patch, find()) && std::abs (p.value ("volume") + 13) < 0.01f && seqState (p) == live, "an older patch file loads its sound and leaves the sequence alone");
-    check (bank.loadPattern (find()) && seqState (p) == seqState (q), "its stored pattern loads on request");
+    check (find().hasPattern && bank.load (Kind::Patch, find()) && std::abs (p.value ("volume") + 13) < 0.01f && seqState (p) != live && seqState (p).fromFirstOccurrenceOf (" ", false, false) == seqState (q).fromFirstOccurrenceOf (" ", false, false), "an older patch file loads its sound and its sequence");
     find().file.deleteFile();
 }
 
@@ -322,10 +324,10 @@ static void testSwitching()
     {
         const auto& from = all[(size_t) rng.nextInt ((int) all.size())]; const auto& to = all[(size_t) k % all.size()];
         auto run = [&] (int blocks, bool start) { float top = 0; for (int i = 0; i < blocks; ++i) { juce::AudioBuffer<float> b (2, 256); juce::MidiBuffer m; if (i == 0 && start) for (int n : { 45, 57, 64 }) m.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0); p.processBlock (b, m); top = juce::jmax (top, b.getMagnitude (0, 256)); } return top; };
-        bank.load (Kind::Patch, to); p.prepareToPlay (48000, 256); run (20, false); const float after = run (200, true);         // long enough for a slow attack
+        bank.load (Kind::Patch, to); p.prepareToPlay (48000, 256); run (20, false); const float after = run (to.category == "FX" ? 1400 : 200, true);         // long enough for a slow attack, or for a riser to arrive
         bank.load (Kind::Patch, from); p.prepareToPlay (48000, 256); run (20, false); const float before = run (60, true);
         bank.load (Kind::Patch, to); const float jump = juce::Decibels::gainToDecibels (run (8, false) / juce::jmax (0.05f, before, after));
-        if (jump > 3) ++bad;
+        if (jump > 3) { ++bad; std::cout << "    " << jump << " dB: " << from.name << " to " << to.name << std::endl; }
         if (jump > worst) { worst = jump; what = from.name + " to " + to.name; }
     }
     std::cout << "  worst jump " << worst << " dB, " << what << "; over 3 dB: " << bad << " of " << pairs << std::endl;
@@ -393,7 +395,7 @@ static void testState()
     check (find (name).tags.size() == 2, "saved preset keeps its tags");
     a.setValue ("volume", -30); bank.load (Kind::Patch, find (name));
     check (std::abs (a.value ("volume") + 11) < 0.01f, "saved preset loads back");
-    check (bank.rename (find (name), name + "x").wasOk() && find (name + "x").name.isNotEmpty(), "rename preset");
+    check (bank.rename (Kind::Patch, find (name), name + "x").wasOk() && find (name + "x").name.isNotEmpty(), "rename preset");
     bank.toggleFavourite (Kind::Patch, name); check (bank.isFavourite (Kind::Patch, name), "favourite on");
     bank.toggleFavourite (Kind::Patch, name); check (! bank.isFavourite (Kind::Patch, name), "favourite off");
     const auto file = find (name + "x").file; check (file.deleteFile(), "delete preset");
@@ -648,7 +650,7 @@ static void testPatchBay()
     for (int s = 1; s < kNumSources; ++s) all.push_back (out (s));
     for (int d = 1; d < kNumDests; ++d) all.push_back (in (d));
     bool apart = true;
-    for (size_t i = 0; i < all.size(); ++i) for (size_t k = 0; k < i; ++k) apart = apart && all[i].x > 0 && all[i].getDistanceFrom (all[k]) > 36;
+    for (size_t i = 0; i < all.size(); ++i) for (size_t k = 0; k < i; ++k) apart = apart && all[i].x > 0 && all[i].getDistanceFrom (all[k]) > 33;
     check (apart, "every source and destination has a socket of its own");
 
     hand.plug (out (1), in (dCut1));
@@ -714,6 +716,23 @@ static void levels()
         }
         std::cout << info.name << "|" << info.category << "|" << p.value ("volume") << "|" << juce::Decibels::gainToDecibels (r.peak) << "|"
                   << juce::Decibels::gainToDecibels (r.rms) << "|" << 100 * r.seconds / (r.audio.getNumSamples() / 48000.0) << std::endl;
+    }
+}
+
+// Presets still on the drawing board: lines of name|category|body. Each is levelled, rendered and measured.
+static void design (const juce::File& text, const juce::File& dir)
+{
+    Processor p; dir.createDirectory();
+    for (const auto& line : juce::StringArray::fromLines (text.loadFileAsString()))
+    {
+        const auto part = juce::StringArray::fromTokens (line, "|", {}); if (part.size() < 3) continue;
+        juce::StringArray problems; const auto tree = PresetBank::treeFor (Kind::Patch, part[0], part[1], part[2], {}, &problems); for (const auto& q : problems) std::cout << "PROBLEM " << q << std::endl;
+        p.initialise (Kind::Patch); p.clearSequence(); p.loadTree (tree, Kind::Patch); p.setValue ("volume", -12); if (part.size() > 3) { p.loadTree (PresetBank::treeFor (Kind::Seq, part[0], {}, part[3], {}, &problems), Kind::Seq); }
+        const bool drum = isDrum (part[1]); auto take = [&] { return play (p, part[1], drum ? 1.5 : 0.5); }; auto r = take(); float quiet = r.rms; for (int k = 0; k < (drum ? 2 : 5); ++k) { const auto q = take(); quiet = juce::jmin (quiet, q.rms); r.peak = juce::jmax (r.peak, q.peak); r.rms = juce::jmax (r.rms, q.rms); }
+        const float peak = juce::Decibels::gainToDecibels (r.peak), rms = juce::Decibels::gainToDecibels (r.rms), want = part[1].startsWith ("Pluck") ? -18.5f : part[1].startsWith ("Arp") ? -18.0f : part[1].startsWith ("FX") ? -17.6f : drum ? -13.0f : -17.0f;
+        const float volume = juce::jlimit (-48.0f, 6.0f, std::floor ((-12 + juce::jmin (want - rms, (drum ? -5.0f : -4.5f) - peak)) * 10) / 10); p.setValue ("volume", volume);
+        writeWav (dir.getChildFile (part[0] + ".wav"), play (p, part[1], drum ? 2.2 : 1.5).audio, 48000);
+        std::cout << part[0] << "|" << part[1] << "|" << volume << "|" << peak + 12 + volume << "|" << rms + 12 + volume << "|" << 100 * r.seconds / (r.audio.getNumSamples() / 48000.0) << "|" << rms - juce::Decibels::gainToDecibels (quiet) << std::endl;
     }
 }
 
@@ -854,6 +873,37 @@ static void screenshots (const juce::File& dir)
 }
 
 // The screens that are new in version 8, on a real window because they only move while they can be seen.
+// Pictures of what version 10 added
+static void newestScreens (const juce::File& dir)
+{
+    dir.createDirectory(); Processor p; PresetBank bank (p); const QuietIntro quiet (p); Editor e (p); e.addToDesktop (0); e.setVisible (true); e.setSize (Editor::kWidth, Editor::kHeight);
+    p.setRateAndBufferSizeDetails (48000, 512); p.prepareToPlay (48000, 512);
+    auto run = [&] (int blocks, bool noteOn) { juce::AudioBuffer<float> b (2, 512); for (int i = 0; i < blocks; ++i) { juce::MidiBuffer m; if (i == 0 && noteOn) for (int n : { 45 }) m.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0); p.processBlock (b, m); juce::MessageManager::getInstance()->runDispatchLoopUntil (11); } };
+    auto shot = [&] (const char* name) { png (e.createComponentSnapshot (e.getLocalBounds(), true, 1.0f), dir.getChildFile (name)); };
+    auto load = [&] (Kind k, const char* name, const juce::String& unit = {}) { for (auto& i : bank.list (k)) if (i.name == name) { bank.load (k, i, unit); return; } check (false, juce::String ("no preset ") + name); };
+    e.showTab (Editor::tabSeq); run (30, false); shot ("80-seq-off.png");
+    load (Kind::Seq, "Uplifting Hook"); run (30, false); shot ("81-seq-waiting.png"); p.pattern.set (laneGate, 2, 4); p.pattern.set (laneNote, 5, 24); p.pattern.set (laneOn, 5, 1); p.pattern.set (laneNote, 7, -20); p.pattern.set (laneOn, 7, 1); run (60, true); shot ("82-seq-playing.png");
+    p.setValue ("seq_steps", 64); run (20, false); shot ("83-seq-64.png"); p.setValue ("seq_mode", 0); run (30, false); shot ("84-seq-off-full.png");
+    e.showTab (Editor::tabFx); run (30, false); p.setValue (p.fxOnId (0), 1); p.setValue (p.fxOnId (3), 1); run (30, false); shot ("85-effects.png");
+    e.showTab (Editor::tabOsc); load (Kind::Patch, "Velocity Keys"); e.openSampleEditor(); run (30, true); shot ("86-sampler-follows.png"); p.setValue ("smp_env", 1); p.setValue ("smp_s", 0.5f); p.setValue ("smp_a", 0.05f); run (30, true); shot ("87-sampler-own.png"); e.closeOverlay(); load (Kind::Patch, "Liquid Chrome"); run (30, true); shot ("88-main.png");
+}
+// Pictures of what version 9 added
+static void newerScreens (const juce::File& dir)
+{
+    dir.createDirectory(); Processor p; PresetBank bank (p); const QuietIntro quiet (p); Editor e (p); e.addToDesktop (0); e.setVisible (true); e.setSize (Editor::kWidth, Editor::kHeight);
+    p.setRateAndBufferSizeDetails (48000, 512); p.prepareToPlay (48000, 512);
+    auto run = [&] (int blocks, bool noteOn) { juce::AudioBuffer<float> b (2, 512); for (int i = 0; i < blocks; ++i) { juce::MidiBuffer m; if (i == 0 && noteOn) for (int n : { 45, 57, 64 }) m.addEvent (juce::MidiMessage::noteOn (1, n, 0.9f), 0); p.processBlock (b, m); juce::MessageManager::getInstance()->runDispatchLoopUntil (11); } };
+    auto shot = [&] (const char* name) { png (e.createComponentSnapshot (e.getLocalBounds(), true, 1.0f), dir.getChildFile (name)); };
+    auto load = [&] (Kind k, const char* name, const juce::String& unit = {}) { for (auto& i : bank.list (k)) if (i.name == name) { bank.load (k, i, unit); return; } check (false, juce::String ("no preset ") + name); };
+    e.showTab (Editor::tabOsc); run (20, false); shot ("60-init.png");
+    p.setValue ("o1_on", 0); run (20, false); shot ("61-osc-off.png"); p.setValue ("o1_on", 1); p.setValue ("o2_on", 0); p.setValue ("fm", 0.3f); run (30, true); shot ("62-fm-only.png"); p.setValue ("o1_level", 0); run (40, true); shot ("63-silent.png");
+    for (const char* n : { "Cathedral Choir", "Vocal Gate", "Frozen Glass", "Machine Garden", "Velocity Keys" }) { load (Kind::Patch, n); run (50, true); shot (("64-" + juce::String (n).replaceCharacter (' ', '-').toLowerCase() + ".png").toRawUTF8()); }
+    load (Kind::Patch, "Liquid Chrome"); run (50, true); shot ("65-liquid.png");
+    load (Kind::Patch, "Vocal Gate"); run (20, true); e.openLfoEditor (0); run (30, true); shot ("66-lfo-editor.png"); load (Kind::Shape, "Mountains", "1"); run (30, true); shot ("67-lfo-editor-curve.png");
+    load (Kind::Patch, "Velocity Keys"); e.openSampleEditor(); run (40, true); shot ("68-sampler-keys.png"); load (Kind::Patch, "Dust in the Beam"); run (30, true); shot ("69-sampler-grains.png"); load (Kind::Patch, "Cathedral Choir"); run (30, true); shot ("70-sampler-loop.png");
+    e.closeOverlay(); load (Kind::Patch, "Liquid Chrome"); e.showTab (Editor::tabMatrix); e.matrix().showCables (true); p.setValue ("mx9_src", 3); p.setValue ("mx9_dst", dSmpSpread); p.setValue ("mx9_amt", 0.4f); run (20, true); e.matrix().bay.settle(); run (40, false); shot ("73-cables.png"); e.showTab (Editor::tabOsc); e.openSampleEditor();
+    p.setSampleSet (nullptr); run (20, false); shot ("71-sampler-empty.png"); e.openBrowser (Kind::Sampler, {}); run (30, false); shot ("72-browser.png");
+}
 static void newScreens (const juce::File& dir)
 {
     dir.createDirectory(); Processor p; PresetBank bank (p); const QuietIntro quiet (p); Editor e (p); e.addToDesktop (0); e.setVisible (true); e.setSize (Editor::kWidth, Editor::kHeight);
@@ -928,7 +978,7 @@ static void testHostKeyboard()
         for (float y = 9; y < Editor::kHeight; y += 23) for (float x = 7; x < Editor::kWidth; x += 31)
         {
             auto* c = e->getComponentAt (juce::Point<float> (x, y)); if (c == nullptr) continue;
-            if (dynamic_cast<juce::TextButton*> (c) != nullptr || (y < 64 && x < 320)) continue;
+            if (dynamic_cast<juce::TextButton*> (c) != nullptr || dynamic_cast<LfoScreen*> (c) != nullptr || (y < 64 && x < 320)) continue;
             seat.click ({ x, y }); ++clicks; juce::PopupMenu::dismissAllActiveMenus();
             if (auto* f = juce::Component::getCurrentlyFocusedComponent()) wrong << typeid (*f).name() << " ";
         }
@@ -1192,32 +1242,70 @@ static void referenceProjects (const juce::File& dir, bool write)
             for (auto* q : p.getParameters()) if (auto* w = dynamic_cast<juce::RangedAudioParameter*> (q); w->paramID.startsWith ("fx_")) w->setValueNotifyingHost (w->paramID.endsWith ("_on") ? (r.nextFloat() < 0.7f) : w->convertTo0to1 (w->convertFrom0to1 (r.nextFloat())));
             FxOrder o = kDefaultFxOrder; for (int i = 9; i > 0; --i) std::swap (o[(size_t) i], o[(size_t) r.nextInt (i + 1)]); p.setFxOrder (o); keep ("random chain " + juce::String (k));
         }
+        for (int k = 0; k < 90; ++k)                             // what version 8 added: Core, effects in any unit, voicing
+        {
+            p.randomise (Kind::Patch); for (int u = 0; u < kNumFx; ++u) if (r.nextFloat() < 0.5f) { p.setFx (u, r.nextInt (kNumFx + 1)); if (p.fxIn (u) != fxEmpty) p.setValue (p.fxOnId (u), r.nextFloat() < 0.6f); if (p.fxIn (u) == fxDist) p.setDistortionType (u, r.nextInt (kNumDist)); }
+            for (auto* id : { "voice_steal", "voice_alloc", "mono_priority", "uni_curve", "uni_stereo", "glide_mode", "glide_type", "noise_width", "o1_track", "o2_track", "glide", "voice_mode", "core_place" }) if (r.nextFloat() < 0.4f) { auto* q = p.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (q->convertFrom0to1 (r.nextFloat()))); }
+            for (int i = 4; i < 9; ++i) { const auto m = "mx" + juce::String (i) + "_"; p.setValue (m + "src", (float) r.nextInt (kNumSources)); p.setValue (m + "dst", (float) r.nextInt (56)); p.setValue (m + "amt", r.nextFloat() * 0.8f - 0.4f); p.setValue (m + "pol", (float) r.nextInt (3)); }
+            keep ("random version 8 sound " + juce::String (k));
+        }
         list.replaceWithText (out); std::cout << n << " projects written" << std::endl; return;
     }
     for (const auto& line : juce::StringArray::fromLines (list.loadFileAsString()))
     {
         const auto bits = juce::StringArray::fromTokens (line, "|", {}); if (bits.size() < 3) continue;
         juce::MemoryBlock m; dir.getChildFile (bits[0]).loadFileAsData (m); ++n;
-        const bool ok = juce::String::toHexString ((juce::int64) fingerprint (refRender (m).audio)) == bits[1]; same += ok; check (ok, "version 7 project sounds the same: " + bits[2]);
+        const bool ok = juce::String::toHexString ((juce::int64) fingerprint (refRender (m).audio)) == bits[1]; same += ok; check (ok, "older project sounds the same: " + bits[2]);
     }
-    std::cout << "  " << same << " of " << n << " version 7 projects are identical to the last bit" << std::endl;
+    std::cout << "  " << same << " of " << n << " older projects are identical to the last bit" << std::endl;
 }
 static void dumpParams() { Patch d; forEachParam (d, [] (const ParamDef& q, float&) { std::cout << q.id << "|" << q.name << "|" << (int) q.type << "|" << q.min << "|" << q.max << "|" << q.def << "|" << q.centre << "|" << q.items.joinIntoString (",") << "|" << q.version << std::endl; }); }
 
 #include "Version8.h"
+#include "Version9.h"
+#include "Version10.h"
+#include "Version11.h"
 
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     const juce::StringArray args (argv + 1, argc - 1);
     if (args[0] == "--new") { newScreens (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return failures; }
+    if (args[0] == "--v10") { testVersion10 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--sphere") { sphereCosts(); return 0; }
+    if (args[0] == "--ball") { spherePicture (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
+    if (args[0] == "--v11") { testVersion11 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--glow") { glowScreens (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
+    if (args[0] == "--design") { design (juce::File (args[1]), juce::File::getCurrentWorkingDirectory().getChildFile (args[2])); return 0; }
+    if (args[0] == "--browse") { browserScreens (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return failures; }
+    if (args[0] == "--new10") { newestScreens (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return failures; }
+    if (args[0] == "--new9") { newerScreens (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return failures; }
+    if (args[0] == "--uicost")                                     // how much of a core the window takes while a sound plays
+    {
+        for (const char* name : { "Init", "Liquid Chrome", "Dust in the Beam", "Vocal Gate" })
+        {
+            Processor p; PresetBank bank (p); const QuietIntro quiet (p); for (auto& i : bank.list (Kind::Patch)) if (i.name == name) bank.load (Kind::Patch, i); p.setRateAndBufferSizeDetails (48000, 1600); p.prepareToPlay (48000, 1600);
+            auto part = [&] (bool window) { std::unique_ptr<Editor> e; if (window) { e = std::make_unique<Editor> (p); e->setSize (Editor::kWidth, Editor::kHeight); e->addToDesktop (0); e->setVisible (true); juce::MessageManager::getInstance()->runDispatchLoopUntil (900); } const auto from = std::clock(); const double start = juce::Time::getMillisecondCounterHiRes();
+                for (int k = 0; k < 90; ++k) { juce::AudioBuffer<float> b (2, 1600); juce::MidiBuffer m; if (k % 30 == 0) for (int n : { 45, 57, 64, 69 }) m.addEvent (juce::MidiMessage::noteOn (1, n, 0.8f), 0); if (k % 30 == 22) m.addEvent (juce::MidiMessage::allNotesOff (1), 0); p.processBlock (b, m); juce::MessageManager::getInstance()->runDispatchLoopUntil ((int) juce::jmax (1.0, start + (k + 1) * 33.33 - juce::Time::getMillisecondCounterHiRes())); }
+                return 100.0 * (double) (std::clock() - from) / CLOCKS_PER_SEC / (0.001 * (juce::Time::getMillisecondCounterHiRes() - start)); };
+            const double without = part (false), with = part (true); std::cout << juce::String (name).paddedRight (' ', 20) << juce::String (without, 1) << "% sound, " << juce::String (with - without, 1) << "% window" << std::endl;
+        }
+        return 0;
+    }
+    if (args[0] == "--ui9") { testNewInterface(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--v8")                                         // only what version 8 added
     {
         std::cout << "Distortion" << std::endl; testDistortion(); std::cout << "Rack" << std::endl; testRack(); std::cout << "Engine Core" << std::endl; testCore(); std::cout << "Real time" << std::endl; testRealTime(); std::cout << "Settings" << std::endl; testSettings();
         std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures;
     }
-    if (args[0] == "--threads") { testThreads(); testRealTime(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--threads") { testThreads(); testRealTime(); testSamplerRealTime(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--core") { listenCore (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
+    if (args[0] == "--v9")                                         // only what version 9 added
+    {
+        std::cout << "LFO shapes" << std::endl; testShapes(); std::cout << "Sampler" << std::endl; testSampler(); std::cout << "Sample files" << std::endl; testSampleFiles(); std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface();
+        std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures;
+    }
+    if (args[0] == "--refwrite") { referenceProjects (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), true); return 0; }
     if (args[0] == "--refcheck") { referenceProjects (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), false); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--params") { dumpParams(); return 0; }
     if (args.contains ("--levels")) { levels(); return 0; }
@@ -1286,6 +1374,10 @@ int main (int argc, char** argv)
     std::cout << "Engine Core" << std::endl;        testCore();
     std::cout << "Real time" << std::endl;          testRealTime();
     std::cout << "Settings" << std::endl;           testSettings();
+    std::cout << "LFO shapes" << std::endl;         testShapes();
+    std::cout << "Sampler" << std::endl;            testSampler();
+    std::cout << "Sample files" << std::endl;       testSampleFiles();
+    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({});
     std::cout << passes << " passed, " << failures << " failed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -55,8 +55,13 @@ struct Envelope
     }
 };
 
+// The shapes, in the order of choices::lfoShapes(). The first seven are as old as the synth; the last one is drawn by hand.
+constexpr int kDrawnShape = 16, kNumLfoShapes = 17;
+constexpr bool lfoIsRandom (int shape) { return shape == 5 || shape == 6; }
+
 // Phase is measured in cycles since start, so random shapes are reproducible.
-inline float lfoValue (int shape, double cycles) noexcept
+// `drawn` is the table of the drawn shape (see LfoShape.h).
+inline float lfoValue (int shape, double cycles, const float* drawn = nullptr) noexcept
 {
     const double whole = std::floor (cycles);
     const float p = (float) (cycles - whole);
@@ -74,12 +79,42 @@ inline float lfoValue (int shape, double cycles) noexcept
         case 3:  return 1 - 2 * p;
         case 4:  return p < 0.5f ? 1.0f : -1.0f;
         case 5:  return hash (whole);
+        case 7:  return p < 0.25f ? 1.0f : -1.0f;
+        case 8:  return 2 * (std::exp (4 * p) - 1) / 53.59815f - 1;
+        case 9:  return 2 * (std::exp (4 * (1 - p)) - 1) / 53.59815f - 1;
+        case 10: return std::floor (p * 6) * 0.4f - 1;
+        case 11: return 1 - std::floor (p * 6) * 0.4f;
+        case 12: return juce::jlimit (-1.0f, 1.0f, 2 * (p < 0.25f ? 4 * p : p < 0.75f ? 2 - 4 * p : 4 * p - 4));
+        case 13: return 2 * std::sin (p * juce::MathConstants<float>::pi) - 1;
+        case 14:                                          // a ball: each bounce half as long and half as high
+        {
+            float start = 0, length = 0.5f, height = 1;
+            for (int i = 0; i < 4 && p >= start + length; ++i) { start += length; length *= 0.5f; height *= 0.55f; }
+            const float x = 2 * (p - start) / length - 1; return 2 * height * juce::jmax (0.0f, 1 - x * x) - 1;
+        }
+        case 15: return 1 - 2 * std::exp (-6.5f * p);     // ducks and swells back, like a compressor under a kick
+        case kDrawnShape:
+        {
+            if (drawn == nullptr) return 0;
+            const float x = p * 2048.0f; const int i = juce::jlimit (0, 2047, (int) x);
+            return drawn[i] + (x - (float) i) * (drawn[i + 1] - drawn[i]);
+        }
         default:
         {
             const float a = hash (whole), b = hash (whole + 1), t = p * p * (3 - 2 * p);
             return a + (b - a) * t;
         }
     }
+}
+
+// Where an LFO is in its shape. mode: 0 loops, 1 runs once and stays at the end, 2 goes back and forth.
+inline double lfoPosition (int mode, float phase, double cycles, bool ownStart) noexcept
+{
+    const double c = cycles + (double) phase;
+    if (mode == 1 && ownStart) return juce::jmin (c, 0.999999);
+    if (mode != 2) return c;
+    const double turn = std::floor (c * 0.5), t = c - 2 * turn;
+    return turn + juce::jmin (0.999999, t > 1 ? 2 - t : t);
 }
 
 // Topology-preserving filter: 12/24 dB state variable, or a 4-pole ladder.

@@ -8,15 +8,15 @@
 
 namespace ht
 {
-constexpr int kMaxSteps = 32;
+constexpr int kMaxSteps = 64, kNoteLow = -32, kNoteHigh = 31, kNoteRows = kNoteHigh - kNoteLow + 1;        // 64 steps, and 64 pitches around the key that is held
 enum Lane { laneOn, laneNote, laneVel, laneGate, laneProb, laneRatchet, laneMod, kNumLanes };
 
 struct LaneInfo { const char* id; const char* name; float min, max, def; bool whole; };
 inline const LaneInfo& laneInfo (int lane)
 {
     static const LaneInfo info[kNumLanes] = {
-        { "on", "On", 0, 1, 0, true },            { "note", "Pitch", -12, 12, 0, true },
-        { "vel", "Velocity", 0, 1, 0.8f, false }, { "gate", "Gate", 0.05f, 1, 0.5f, false },
+        { "on", "On", 0, 1, 0, true },            { "note", "Pitch", kNoteLow, kNoteHigh, 0, true },
+        { "vel", "Velocity", 0, 1, 0.8f, false }, { "gate", "Gate", 0.05f, kMaxSteps, 0.5f, false },
         { "prob", "Chance", 0, 1, 1, false },     { "ratchet", "Ratchet", 1, 8, 1, true },
         { "mod", "Step mod", -1, 1, 0, false } };
     return info[lane];
@@ -63,7 +63,7 @@ private:
     struct Event { double wait; int note; float vel; bool on; };
     struct Key { int note; float vel; bool down; };
 
-    double sr = 44100, beat = 0;
+    double sr = 44100, beat = 0, origin = 0, sinceRestart = 1.0e9, sinceStep = 1.0e9; juce::int64 lastStep = -1;        // origin: song position where the pattern last began. sinceRestart, sinceStep: samples
     int mode = Off;
     std::array<Event, 256> events {};
     int numEvents = 0;
@@ -73,7 +73,8 @@ private:
     std::atomic<int> uiStep { -1 };
 
     void advance (juce::MidiBuffer& out, int from, int to, double bpm, const Patch&, const Pattern&);
-    void trigger (juce::MidiBuffer& out, juce::int64 k, int offset, double samplesPerBeat, const Patch&, const Pattern&);
+    void trigger (juce::MidiBuffer& out, juce::int64 k, int offset, double samplesPerBeat, const Patch&, const Pattern&, int onlyKey = -1);        // onlyKey: a key that joins a step already begun
+    void releaseAll (juce::MidiBuffer& out, int offset);  // ends what sounds and forgets what was still to come
     void schedule (double wait, int note, float vel, double length);
     void emitDue (juce::MidiBuffer& out, int from, int to);
     static double stepStart (juce::int64 k, double len, float swing) { return (double) k * len + ((k & 1) ? swing * 0.5 * len : 0.0); }

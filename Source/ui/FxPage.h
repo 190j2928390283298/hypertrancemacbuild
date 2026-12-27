@@ -31,11 +31,11 @@ private:
     juce::Rectangle<int> graph, deck;
     juce::ComponentDragger dragger;
     int grabbed = -1;                                                    // -1 none, 0 card, 1+ graph handle
-    float phase = 0;
+    float phase = 0; int named = -1;                                     // is the name shown as switched on?
     std::vector<float> last;
-    motion::Cells lights { *this, [this] (int) { repaint (graph); } };           // 0: switched on, 1+: graph handles
+    motion::Cells lights { *this, [this] (int k) { if (k == 0) repaint(); else repaint (graph); } };           // 0: switched on, 1+: graph handles
 
-    float val (const char* s) const         { return ui.proc.fxValue (unit, fxType (id).find (s)); }
+    float val (const char* s) const         { const int c = fxType (id).find (s); return ui.proc.fxIn (unit) == id ? ui.proc.fxValue (unit, c) : c < 0 ? 0.0f : fxType (id).controls[(size_t) c].def; }
     bool lit() const                        { return id != fxEmpty && ui.proc.value (ui.proc.fxOnId (unit)) > 0.5f; }
     void rebuild();
     juce::Array<juce::Point<float>> handles() const;
@@ -43,6 +43,9 @@ private:
     void paintGraph (juce::Graphics&, juce::Rectangle<float>);
     void showPresets();
     void tick() override;
+public:
+    void showName();
+    bool shownOn() const { return named == 1; }                          // what the number and the name say
 };
 
 class FxPage : public juce::Component, private Ticking

@@ -5,18 +5,22 @@
 
 namespace ht
 {
-// The ball itself, shaded per pixel into an image. Knows nothing about parameters.
+// The ball itself and the light around it, shaded per pixel into an image that has the resolution of the screen, so that
+// it is copied there without being scaled. Knows nothing about parameters.
 class CoreSphere
 {
 public:
-    static constexpr int kSize = 376;
+    static constexpr float kRadius = 188, kArea = 480;       // the ball, and the square it is drawn in, at scale 1
     struct Look { float x = 0.33f, y = 0.4f, turn = 0, level = 0, lit = 1; std::array<float, 16> energy {}; };      // turn: in revolutions. lit: 0 when the engine is off
     CoreSphere();
+    void setScale (float pixelsPerUnit);                     // takes some tens of milliseconds when it changes
+    float scale() const { return drawnScale; }
     const juce::Image& render (const Look&);
 private:
     static constexpr int kLat = 256, kLon = 512;
-    struct Pixel { juce::uint32 at; juce::uint16 lon, innerLon; juce::uint8 lat, innerLat, shell, inner, glow, shade, cover; juce::uint8 shine[3]; };
-    std::vector<Pixel> pixels;
+    struct Halo { juce::uint32 at; juce::uint16 r; };        // r: distance from the centre, 0 to 1023 over the largest halo
+    struct Pixel { juce::uint32 at, shine; juce::uint16 lon, innerLon; juce::uint8 lat, innerLat, shell, inner, glow, shade, cover; };       // at: row and column. shine: rgb
+    std::vector<Pixel> pixels; std::vector<Halo> around; int size = 0; float drawnScale = 0;
     std::array<std::vector<juce::uint8>, 4> patterns;        // one skin for each character
     std::vector<juce::uint8> blend;                          // the present mixture
     float blendX = -1;
@@ -41,11 +45,12 @@ public:
     juce::Point<float> spot (float x, float y) const;             // where a position sits on the ball
     juce::Point<float> position (juce::Point<float>) const;       // and back, limited to 0..1
     void advance (float seconds);                                 // moves the animation on, for tests and pictures
-    static constexpr float kRadius = 188;
+    static constexpr float kRadius = CoreSphere::kRadius;
+    int pictures = 0;                                             // drawn so far, for tests
 private:
     Ui& ui;
     juce::RangedAudioParameter &px, &py;
-    CoreSphere ball; CoreSphere::Look look;
+    CoreSphere ball; CoreSphere::Look look; float wantedScale = 0; double scaleSince = 0;
     juce::VBlankAttachment vblank;
     double lastMs = 0, cost = 0;                                  // cost: what one picture takes to draw, in milliseconds
     bool over = false, held = false, still = false;

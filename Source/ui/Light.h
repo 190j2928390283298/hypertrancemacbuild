@@ -1,5 +1,6 @@
 // Light that answers to the hand. At rest none of them draws anything.
 #pragma once
+#include "Halo.h"
 #include "Skin.h"
 
 namespace ht::theme::light
@@ -30,6 +31,7 @@ inline void turned (juce::Graphics& g, const juce::Image& streak, juce::Point<fl
 inline void bloom (juce::Graphics& g, juce::Point<float> c, float radius, juce::Colour colour, float alpha)
 {
     if (alpha < 0.01f) return;
+    if (auto* s = Halo::Scope::current()) s->note ({ c, radius, alpha, colour });
     juce::ColourGradient f (colour.withAlpha (juce::jmin (1.0f, alpha)), c.x, c.y, colour.withAlpha (0.0f), c.x + radius, c.y, true); f.addColour (0.45, colour.withAlpha (juce::jmin (1.0f, alpha) * 0.42f));
     g.setGradientFill (f); g.fillEllipse (c.x - radius, c.y - radius, radius * 2, radius * 2);
 }

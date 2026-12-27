@@ -13,6 +13,8 @@
 <FILE id="hlmegb" name="FxSpec.h" compile="0" resource="0" file="Source/FxSpec.h"/>
 <FILE id="cehgma" name="Prefs.cpp" compile="1" resource="0" file="Source/Prefs.cpp"/>
 <FILE id="opompg" name="Prefs.h" compile="0" resource="0" file="Source/Prefs.h"/>
+<FILE id="smpcpa" name="Samples.cpp" compile="1" resource="0" file="Source/Samples.cpp"/>
+<FILE id="smphea" name="Samples.h" compile="0" resource="0" file="Source/Samples.h"/>
 <FILE id="dijjfn" name="IntroSound.cpp" compile="1" resource="0" file="Source/IntroSound.cpp"/>
 <FILE id="cciaja" name="IntroSound.h" compile="0" resource="0" file="Source/IntroSound.h"/>
 <FILE id="pkkejm" name="Params.h" compile="0" resource="0" file="Source/Params.h"/>
@@ -20,6 +22,8 @@
 <FILE id="cbjamm" name="PluginProcessor.h" compile="0" resource="0" file="Source/PluginProcessor.h"/>
 <FILE id="emoeme" name="Presets.cpp" compile="1" resource="0" file="Source/Presets.cpp"/>
 <FILE id="djgoek" name="Presets.h" compile="0" resource="0" file="Source/Presets.h"/>
+<FILE id="orgacp" name="Organiser.cpp" compile="1" resource="0" file="Source/Organiser.cpp"/>
+<FILE id="orgahd" name="Organiser.h" compile="0" resource="0" file="Source/Organiser.h"/>
 <FILE id="agnomn" name="Routing.cpp" compile="1" resource="0" file="Source/Routing.cpp"/>
 <FILE id="klafep" name="Routing.h" compile="0" resource="0" file="Source/Routing.h"/>
 <GROUP id="{A9BFCBD7-0000-4000-8000-A9BFCBD77AED}" name="dsp">
@@ -28,6 +32,9 @@
 <FILE id="mcphai" name="Distortion.cpp" compile="1" resource="0" file="Source/dsp/Distortion.cpp"/>
 <FILE id="npmdid" name="Core.cpp" compile="1" resource="0" file="Source/dsp/Core.cpp"/>
 <FILE id="cmmdbk" name="Core.h" compile="0" resource="0" file="Source/dsp/Core.h"/>
+<FILE id="lfoshp" name="LfoShape.h" compile="0" resource="0" file="Source/dsp/LfoShape.h"/>
+<FILE id="samdsp" name="Sampler.cpp" compile="1" resource="0" file="Source/dsp/Sampler.cpp"/>
+<FILE id="samdsh" name="Sampler.h" compile="0" resource="0" file="Source/dsp/Sampler.h"/>
 <FILE id="coepbi" name="Engine.cpp" compile="1" resource="0" file="Source/dsp/Engine.cpp"/>
 <FILE id="gppobp" name="Engine.h" compile="0" resource="0" file="Source/dsp/Engine.h"/>
 <FILE id="pliijp" name="Primitives.h" compile="0" resource="0" file="Source/dsp/Primitives.h"/>
@@ -57,6 +64,18 @@
 <FILE id="dbdhhd" name="OscPage.h" compile="0" resource="0" file="Source/ui/OscPage.h"/>
 <FILE id="hcpgec" name="CorePage.cpp" compile="1" resource="0" file="Source/ui/CorePage.cpp"/>
 <FILE id="bpgeoo" name="CorePage.h" compile="0" resource="0" file="Source/ui/CorePage.h"/>
+<FILE id="lfoedc" name="LfoEditor.cpp" compile="1" resource="0" file="Source/ui/LfoEditor.cpp"/>
+<FILE id="lfoedh" name="LfoEditor.h" compile="0" resource="0" file="Source/ui/LfoEditor.h"/>
+<FILE id="menucp" name="Menu.cpp" compile="1" resource="0" file="Source/ui/Menu.cpp"/>
+<FILE id="menuhd" name="Menu.h" compile="0" resource="0" file="Source/ui/Menu.h"/>
+<FILE id="halocp" name="Halo.cpp" compile="1" resource="0" file="Source/ui/Halo.cpp"/>
+<FILE id="halohd" name="Halo.h" compile="0" resource="0" file="Source/ui/Halo.h"/>
+<FILE id="patccp" name="Patcher.cpp" compile="1" resource="0" file="Source/ui/Patcher.cpp"/>
+<FILE id="patchd" name="Patcher.h" compile="0" resource="0" file="Source/ui/Patcher.h"/>
+<FILE id="smpedc" name="SampleEditor.cpp" compile="1" resource="0" file="Source/ui/SampleEditor.cpp"/>
+<FILE id="smpedh" name="SampleEditor.h" compile="0" resource="0" file="Source/ui/SampleEditor.h"/>
+<FILE id="smppac" name="SamplerPanel.cpp" compile="1" resource="0" file="Source/ui/SamplerPanel.cpp"/>
+<FILE id="smppah" name="SamplerPanel.h" compile="0" resource="0" file="Source/ui/SamplerPanel.h"/>
 <FILE id="jlnefd" name="Settings.cpp" compile="1" resource="0" file="Source/ui/Settings.cpp"/>
 <FILE id="klpgje" name="Settings.h" compile="0" resource="0" file="Source/ui/Settings.h"/>
 <FILE id="bpphio" name="Overlays.cpp" compile="1" resource="0" file="Source/ui/Overlays.cpp"/>

@@ -60,6 +60,7 @@ void Engine::release (Voice& v)
 {
     v.gate = v.sustained = false;
     for (auto& e : v.env) e.noteOff();
+    v.smp.letGo();
 }
 
 void Engine::handleMidi (const juce::MidiMessage& m, const Patch& p)
@@ -95,6 +96,11 @@ void Engine::handleMidi (const juce::MidiMessage& m, const Patch& p)
 
 void Engine::startVoice (Voice& v, int note, float vel, float fromPitch, const Patch& p)
 {
+    if (v.active && p.voicing.fresh > 0.5f)          // the old sound ends in a very short fade elsewhere, and this voice starts from nothing
+    {
+        for (size_t i = 1; i < voices.size(); ++i) if (auto& q = voices[i]; ! q.active && &q != &v) { q = v; q.gate = q.sustained = false; q.cut = kCutSeconds * sr; break; }
+        v = Voice();
+    }
     const bool fresh = ! v.active;
     if (fresh)
     {
@@ -118,7 +124,34 @@ void Engine::startVoice (Voice& v, int note, float vel, float fromPitch, const P
         v.master = 0;
     }
     for (auto& e : v.env) e.noteOn();
+    startSamples (v, p);
 }
+
+SampleVoice::Moves Engine::smpMoves (const float* m)
+{
+    return { m[dSmpPitch], m[dSmpPlace], m[dSmpSize], m[dSmpDens], m[dSmpSpray], m[dSmpGrainPitch], m[dSmpDetune], m[dSmpSpread], m[dSmpSpeed] };
+}
+void Engine::startSamples (Voice& v, const Patch& p)
+{
+    if (p.smp.on < 0.5f || samples == nullptr) return;
+    float mod[kNumDests]; computeMods (&v, p, mod);
+    v.smp.start (samples, v.note, v.vel, p.smp, smpMoves (mod), smpRng, smpTurn++);
+    if (! v.smp.busy()) return;
+    for (auto& f : v.smpFilter) f.reset();
+    v.smpGain[3] = -1; v.smpEnv.reset(); v.smpEnv.noteOn();
+}
+
+void Engine::audition (int note, float vel, const Patch& p)
+{
+    // One voice for all previews: a note that follows another takes the voice over from where it is, at the new pitch, so a
+    // note that is dragged through the rows is heard at once in each of them and nothing piles up
+    Voice* target = nullptr; for (auto& v : voices) if (v.active && v.channel == 0 && v.cut <= 0) target = &v;
+    for (size_t i = 1; i < voices.size() && target == nullptr; ++i) if (! voices[i].active) target = &voices[i];
+    if (target == nullptr) for (size_t i = 1; i < voices.size(); ++i) if (! voices[i].gate && (target == nullptr || voices[i].age < target->age)) target = &voices[i];
+    if (target == nullptr) return;
+    startVoice (*target, note, vel, (float) note, p); target->channel = 0;                     // channel 0 belongs to auditioned notes alone
+}
+void Engine::endAudition() { for (auto& v : voices) if (v.active && v.gate && v.channel == 0) release (v); }
 
 void Engine::noteOn (int note, float vel, const Patch& p, int channel)
 {
@@ -143,7 +176,7 @@ void Engine::noteOn (int note, float vel, const Patch& p, int channel)
     {
         auto& v = voices[0];
         for (size_t i = 1; i < voices.size(); ++i)
-            if (voices[i].active && voices[i].gate) release (voices[i]);
+            if (voices[i].active && voices[i].gate && voices[i].channel != 0) release (voices[i]);
 
         if (mode == 2 && v.active && v.gate)      // legato: glide without retriggering
         {
@@ -163,7 +196,7 @@ void Engine::noteOn (int note, float vel, const Patch& p, int channel)
     int active = 0;
     for (auto& v : voices)
     {
-        if (v.active) ++active;
+        if (v.active && v.cut <= 0) ++active;
         if (! (v.active && v.gate && v.note == note && v.channel == channel)) continue;
         if (p.voicing.alloc < 0.5f) target = &v;                     // same key again: reuse its voice
         else release (v);                                            // or let it ring out under a new one
@@ -177,8 +210,9 @@ void Engine::noteOn (int note, float vel, const Patch& p, int channel)
         if (rule == 2) for (auto& v : voices) if (v.active && v.gate && (bottom == nullptr || v.note < bottom->note)) bottom = &v;
         for (auto& v : voices)
         {
-            if (! v.active || (rule == 3 && v.gate) || (&v == bottom && active > 1)) continue;
-            const double score = rule == 1 ? (double) v.env[0].level : v.gate ? 1.0e6 + (double) v.age : (double) v.env[0].level;
+            if (! v.active || v.cut > 0 || (rule == 3 && v.gate) || (&v == bottom && active > 1)) continue;
+            const double loud = juce::jmax ((double) v.env[0].level, v.smp.busy() ? 0.3 : 0.0);         // a one-shot can sound on after its envelope
+            const double score = rule == 1 ? loud : v.gate ? 1.0e6 + (double) v.age : loud;
             if (score < best) { best = score; target = &v; }
         }
     }
@@ -199,7 +233,7 @@ void Engine::noteOff (int note, const Patch& p, int channel)
     {
         auto& v = voices[0];
         for (size_t i = 1; i < voices.size(); ++i)          // left over if the sound was poly when the note began
-            if (voices[i].active && voices[i].gate && voices[i].note == note) { if (pedal) voices[i].sustained = true; else release (voices[i]); }
+            if (voices[i].active && voices[i].gate && voices[i].note == note && voices[i].channel != 0) { if (pedal) voices[i].sustained = true; else release (voices[i]); }
         if (v.active && v.gate && numHeld > 0)
         {
             const int next = preferred (p);
@@ -208,7 +242,7 @@ void Engine::noteOff (int note, const Patch& p, int channel)
                 if (p.voicing.glideType > 0.5f) v.slide = juce::jmax (0.02f, std::abs (v.pitch - (float) next) / 12.0f);
                 v.note = lastNote = next;
                 if (p.glide <= 0.001f) v.pitch = (float) next;
-                if ((int) p.voiceMode == 1) for (auto& e : v.env) e.noteOn();
+                if ((int) p.voiceMode == 1) { for (auto& e : v.env) e.noteOn(); startSamples (v, p); }
             }
             return;
         }
@@ -228,8 +262,8 @@ void Engine::computeMods (const Voice* v, const Patch& p, float* dest, float* so
     for (int i = 0; i < 3; ++i)
     {
         const auto& l = p.lfo[i];
-        const bool own = v != nullptr && l.retrig > 0.5f;
-        float value = lfoValue ((int) l.shape, own ? v->lfoCycles[i] : freeCycles[i]);
+        const int mode = (int) l.mode; const bool own = v != nullptr && (l.retrig > 0.5f || mode == 1);
+        float value = lfoValue ((int) l.shape, lfoPosition (mode, l.phase, own ? v->lfoCycles[i] : freeCycles[i], own), drawn[(size_t) i]);
         if (v != nullptr && l.delay > 0.001f) value *= juce::jmin (1.0f, v->lfoTime / l.delay);
         src[1 + i] = value;
     }
@@ -257,7 +291,7 @@ void Engine::computeMods (const Voice* v, const Patch& p, float* dest, float* so
         wheelUsed = wheelUsed || (to != 0 && from != 0 && (from == 9 || via == 9));
         if (from == 0 || to == 0) continue;
         float value = applyPolarity (src[from], from, (int) s.pol) * (via != 0 ? src[via] : 1.0f);
-        const bool isPitch = to >= dPitch && to <= dPitch2;
+        const bool isPitch = (to >= dPitch && to <= dPitch2) || to == dSmpPitch;
         value *= isPitch ? s.amt * std::abs (s.amt) * 48.0f : s.amt;   // squared taper gives fine vibrato control
         dest[to] += value;
     }
@@ -273,6 +307,7 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
         if (! v.active) continue;
         v.env[0].set (0, p.env1.a, 0, p.env1.d, p.env1.s, p.env1.r, false, s);
         v.env[1].set (0, p.env2.a, 0, p.env2.d, p.env2.s, p.env2.r, false, s);
+        v.smpEnv.set (0, p.smp.amp.a, 0, p.smp.amp.d, p.smp.amp.s, p.smp.amp.r, false, s);
         v.env[2].set (p.env3.delay, p.env3.a, p.env3.hold, p.env3.d, p.env3.s, p.env3.r, p.env3.loop > 0.5f, s);
     }
 
@@ -292,6 +327,7 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
 
         const Voice* newest = nullptr;
         int count = 0;
+        grainsLast = grainsNow; grainsNow = 0;
         for (auto& v : voices)
         {
             if (! v.active) continue;
@@ -305,9 +341,22 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
         float dest[kNumDests], sources[kNumSources];
         computeMods (newest, p, dest, sources);
         for (int i = 0; i < kNumSources; ++i) liveSrc[(size_t) i].store (sources[i], std::memory_order_relaxed);
-        if (newest != nullptr) sounding = tuned (newest->pitch) + bend * p.bend + dest[dPitch] + (newest->channel > 1 ? chanBend[(size_t) newest->channel] * (float) prefs.mpeBend.load (std::memory_order_relaxed) : 0.0f);
+        if (newest != nullptr) sounding = tuned (newest->pitch) + bendIn (p) + dest[dPitch] + (newest->channel > 1 ? chanBend[(size_t) newest->channel] * (float) prefs.mpeBend.load (std::memory_order_relaxed) : 0.0f);
         dest[dOff] = newest != nullptr ? newest->env[1].level : 0.0f;           // spare slot: filter envelope, for the display
         for (int d = 0; d < kNumDests; ++d) live[(size_t) d].store (dest[d], std::memory_order_relaxed);
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto& l = p.lfo[i]; const bool own = newest != nullptr && (l.retrig > 0.5f || (int) l.mode == 1);
+            const double at = lfoPosition ((int) l.mode, l.phase, own ? newest->lfoCycles[i] : freeCycles[i], own); lfoAt[(size_t) i].store ((float) (at - std::floor (at)), std::memory_order_relaxed);
+            envLevel[(size_t) i].store (newest != nullptr ? newest->env[i].level : 0.0f, std::memory_order_relaxed); envStage[(size_t) i].store (newest != nullptr ? (int) newest->env[i].stage : 0, std::memory_order_relaxed);
+        }
+        { const bool own = newest != nullptr && p.smp.on > 0.5f && p.smp.env > 0.5f && newest->smp.busy(); envLevel[3].store (own ? newest->smpEnv.level : 0.0f, std::memory_order_relaxed); envStage[3].store (own ? (int) newest->smpEnv.stage : 0, std::memory_order_relaxed); }
+        if (pos + n >= numSamples)
+        {
+            if (newest != nullptr && p.smp.on > 0.5f) newest->smp.show (sampleView, p.smp.reverse > 0.5f && p.smp.mode < 1.5f); else sampleView.count.store (0, std::memory_order_relaxed);
+            for (int i = 0; i < 3; ++i) { auto& to = sourceLevel[(size_t) i]; to.store (juce::jmax (loudest[i], to.load (std::memory_order_relaxed) * 0.985f), std::memory_order_relaxed); loudest[i] = 0; }
+        }
     }
 }
 
@@ -326,6 +375,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         double hz = l.sync > 0.5f ? bpm / (60.0 * choices::divisionBeats ((int) l.div)) : (double) l.rate;
         if (i == 0) hz *= std::exp2 (4.0f * mod[dLfo1]);
         if (i == 1) hz *= std::exp2 (4.0f * mod[dLfo2]);
+        if (i == 2) hz *= std::exp2 (4.0f * mod[dLfo3]);
         v.lfoCycles[i] += hz * dt;
     }
 
@@ -338,7 +388,17 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     }
     static constexpr float floors[] = { 0, 0.001f, 0.004f };                     // release tails can be cut short to save CPU
     if (v.env[0].stage == Envelope::Release && v.env[0].level < floors[juce::jlimit (0, 2, prefs.tail.load (std::memory_order_relaxed))]) v.env[0].reset();
-    if (v.env[0].stage == Envelope::Idle) { v = Voice(); return; }
+    const bool once = p.smp.mode < 0.5f, ownEnv = p.smp.env > 0.5f, over = v.env[0].stage == Envelope::Idle; bool sampling = p.smp.on > 0.5f && v.smp.busy();
+    float smpAmp[kControl] = {};
+    if (sampling && ownEnv)
+    {
+        // The key lets go of it, except in One-shot mode: there the release is timed to end with the sample, unless it is told to stop with the key
+        const bool free = once && p.smp.letGo < 0.5f;
+        if (v.smpEnv.stage != Envelope::Release && v.smpEnv.stage != Envelope::Idle && (free ? v.smp.secondsLeft() < p.smp.amp.r : ! v.gate && ! v.sustained)) v.smpEnv.noteOff();
+        for (int i = 0; i < n; ++i) smpAmp[i] = v.smpEnv.next();
+        if (v.smpEnv.stage == Envelope::Idle) { v.smp.clear(); sampling = false; }
+    }
+    if (over && ! (sampling && (once || ownEnv))) { v = Voice(); return; }                    // a one-shot plays to its end whatever the envelope does. By then everything else of the voice is silent and left out
 
     if (p.glide > 0.001f)
         v.pitch += ((float) v.note - v.pitch) * (1.0f - std::exp (-dt * 5.0f / (p.glide * v.slide)));
@@ -347,12 +407,12 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
 
     for (auto& d : v.drift) d += (rng.nextFloat() * 2.0f - 1.0f - d * 0.02f) * std::sqrt (dt) * 2.0f;
 
-    const float basePitch = tuned (v.pitch) + bend * p.bend + mod[dPitch] + (v.channel > 1 ? chanBend[(size_t) v.channel] * (float) prefs.mpeBend.load (std::memory_order_relaxed) : 0.0f);
+    const float basePitch = tuned (v.pitch) + bendIn (p) + mod[dPitch] + (v.channel > 1 ? chanBend[(size_t) v.channel] * (float) prefs.mpeBend.load (std::memory_order_relaxed) : 0.0f);
     const int unisonLimit = prefs.unisonLimit.load (std::memory_order_relaxed), curve = (int) p.voicing.uniCurve; const bool fan = p.voicing.uniStereo > 0.5f;
     const Wavetable* tables[2] = { &t1, &t2 };
     const float fmAmt = clamp01 (p.fm + mod[dFm]), ringAmt = clamp01 (p.ring + mod[dRing]);
     const bool sync = p.sync > 0.5f && p.osc[0].on > 0.5f;
-    const bool needOsc2 = p.osc[1].on > 0.5f || fmAmt > 0.0005f || ringAmt > 0.0005f;
+    const bool needOsc2 = ! over && (p.osc[1].on > 0.5f || fmAmt > 0.0005f || ringAmt > 0.0005f);
 
     float inc0[2], position[2];
     for (int o = 0; o < 2; ++o)
@@ -369,7 +429,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     // Oscillator 2 first: it is the FM and ring source for oscillator 1.
     for (int o = 1; o >= 0; --o)
     {
-        if (o == 1 ? ! needOsc2 : p.osc[0].on < 0.5f) continue;
+        if (o == 1 ? ! needOsc2 : (over || p.osc[0].on < 0.5f)) continue;
         const auto& q = p.osc[o];
         const auto& table = *tables[o];
         const int uni = juce::jlimit (1, kMaxUnison, juce::jmin (unisonLimit, (int) q.uni));
@@ -503,7 +563,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     const float noiseCoef = clamp01 (0.01f + p.noiseColour * p.noiseColour);
     const bool subSquare = p.subWave > 0.5f;
 
-    float mixL[kControl], mixR[kControl], ampRamp[kControl];
+    float mixL[kControl], mixR[kControl], ampRamp[kControl], ampOnly[kControl];
     float ramp[5], stepG[5];
     for (int k = 0; k < 5; ++k) { ramp[k] = v.gain[k]; stepG[k] = (targets[k] - v.gain[k]) / (float) n; v.gain[k] = targets[k]; }
 
@@ -529,36 +589,51 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         }
         mixL[i] = bufL[0][i] * ramp[0] * panL[0] + bufL[1][i] * ramp[1] * panL[1] + centre * 0.7071f;
         mixR[i] = bufR[0][i] * ramp[0] * panR[0] + bufR[1][i] * ramp[1] * panR[1] + centre * 0.7071f + aside * 0.7071f;
-        ampRamp[i] = ramp[4] * ampEnv[i];
+        ampRamp[i] = ramp[4] * ampEnv[i]; ampOnly[i] = ramp[4];
+    }
+    const bool ending = v.cut > 0;
+    if (ending)
+    {
+        for (int i = 0; i < n; ++i) { const float g = juce::jmax (0.0f, v.cut - (float) (i + 1)) / (kCutSeconds * sr); ampRamp[i] *= g; ampOnly[i] *= g; }
+        v.cut -= (float) n;
+    }
+    for (int o = 0; o < 2; ++o)                                                  // for the lamps beside the oscillators
+    {
+        float top = 0; for (int i = 0; i < n; ++i) top = juce::jmax (top, std::abs (bufL[o][i]) + std::abs (bufR[o][i]));
+        loudest[o] = juce::jmax (loudest[o], 0.5f * top * v.gain[o] * v.gain[4] * ampEnv[n - 1]);
     }
 
     // --- filters -------------------------------------------------------------
     const bool parallel = p.routing > 0.5f && p.filt[0].on > 0.5f && p.filt[1].on > 0.5f;
     float outL[kControl] = {}, outR[kControl] = {};
-    for (int f = 0; f < 2; ++f)
+    auto filters = [&] (Filter* bank, float* serialL, float* serialR, float* sumL, float* sumR)
     {
-        const auto& q = p.filt[f];
-        if (q.on < 0.5f) continue;
-        const float oct = q.env * 7.0f * v.env[1].level + (mod[dCut1 + f] + mod[dCut12]) * 8.0f
-                        + q.key * (v.pitch - 60.0f) / 12.0f;
-        auto& flt = v.filter[f];
-        flt.set (q.cutoff * std::exp2 (juce::jlimit (-12.0f, 12.0f, oct)), clamp01 (q.res + mod[dRes1 + f]), sr);
-        const float drive = clamp01 (q.drive + (f == 0 ? mod[dDrive1] : 0.0f));
-        const float pre = 1.0f + drive * drive * 11.0f, post = 1.0f / (1.0f + drive * 1.6f);
-        const int type = (int) q.type;
-        const float* inL = mixL; const float* inR = mixR;
-        float* dstL = parallel ? outL : mixL; float* dstR = parallel ? outR : mixR;
-        const float sum = parallel ? 1.0f : 0.0f;
-        for (int i = 0; i < n; ++i)
+        for (int f = 0; f < 2; ++f)
         {
-            float l = inL[i], r = inR[i];
-            if (drive > 0.0005f) { l = fastTanh (l * pre) * post; r = fastTanh (r * pre) * post; }
-            l = flt.process (0, type, l);
-            r = flt.process (1, type, r);
-            dstL[i] = sum * dstL[i] + l;
-            dstR[i] = sum * dstR[i] + r;
+            const auto& q = p.filt[f];
+            if (q.on < 0.5f) continue;
+            const float oct = q.env * 7.0f * v.env[1].level + (mod[dCut1 + f] + mod[dCut12]) * 8.0f
+                            + q.key * (v.pitch - 60.0f) / 12.0f;
+            auto& flt = bank[f];
+            flt.set (q.cutoff * std::exp2 (juce::jlimit (-12.0f, 12.0f, oct)), clamp01 (q.res + mod[dRes1 + f]), sr);
+            const float drive = clamp01 (q.drive + (f == 0 ? mod[dDrive1] : 0.0f));
+            const float pre = 1.0f + drive * drive * 11.0f, post = 1.0f / (1.0f + drive * 1.6f);
+            const int type = (int) q.type;
+            const float* inL = serialL; const float* inR = serialR;
+            float* dstL = parallel ? sumL : serialL; float* dstR = parallel ? sumR : serialR;
+            const float sum = parallel ? 1.0f : 0.0f;
+            for (int i = 0; i < n; ++i)
+            {
+                float l = inL[i], r = inR[i];
+                if (drive > 0.0005f) { l = fastTanh (l * pre) * post; r = fastTanh (r * pre) * post; }
+                l = flt.process (0, type, l);
+                r = flt.process (1, type, r);
+                dstL[i] = sum * dstL[i] + l;
+                dstR[i] = sum * dstR[i] + r;
+            }
         }
-    }
+    };
+    if (! over) filters (v.filter, mixL, mixR, outL, outR);
     const float* srcL = parallel ? outL : mixL;
     const float* srcR = parallel ? outR : mixR;
 
@@ -570,6 +645,33 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         left[i] += l; right[i] += r;
         check += l + r;
     }
+    if (sampling)
+    {
+        float sl[kControl], sr_[kControl];
+        v.smp.render (sl, sr_, n, p.smp, smpMoves (mod), basePitch, tuned (v.pitch), sr, bpm, smpRng, grainsLast);
+        grainsNow += v.smp.activeGrains();
+        const float angle = (juce::jlimit (-1.0f, 1.0f, p.smp.pan + mod[dSmpPan]) + 1.0f) * 0.25f * kPi;
+        const float goal[3] = { clamp01 (p.smp.level + mod[dSmpLevel]), std::cos (angle) * 1.4142f, std::sin (angle) * 1.4142f };
+        if (v.smpGain[3] < 0) { std::copy (goal, goal + 3, v.smpGain); v.smpGain[3] = 1; }
+        float now[3], step[3]; for (int k = 0; k < 3; ++k) { now[k] = v.smpGain[k]; step[k] = (goal[k] - now[k]) / (float) n; v.smpGain[k] = goal[k]; }
+        for (int i = 0; i < n; ++i) { for (int k = 0; k < 3; ++k) now[k] += step[k]; sl[i] *= now[0] * now[1]; sr_[i] *= now[0] * now[2]; }
+        float top = 0; for (int i = 0; i < n; ++i) top = juce::jmax (top, std::abs (sl[i]) + std::abs (sr_[i]));
+        loudest[2] = juce::jmax (loudest[2], 0.5f * top * v.gain[4] * (ownEnv ? smpAmp[n - 1] : once ? 1.0f : ampEnv[n - 1]));
+        const float* fl = sl; const float* fr = sr_;
+        if (p.smp.route < 0.5f)                                                  // the same filter settings, with filters of its own: in One-shot mode it has a volume of its own too
+        {
+            std::fill (outL, outL + n, 0.0f); std::fill (outR, outR + n, 0.0f);
+            filters (v.smpFilter, sl, sr_, outL, outR);
+            if (parallel) { fl = outL; fr = outR; }
+        }
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = ownEnv ? ampOnly[i] * smpAmp[i] : once ? ampOnly[i] : ampRamp[i], x = fl[i] * g * pl, y = fr[i] * g * pr;
+            left[i] += x; right[i] += y;
+            check += x + y;
+        }
+    }
+    if (ending && v.cut <= 0) { v = Voice(); return; }
     if (! std::isfinite (check))                                                 // never let a bad sample reach the host
     {
         for (int i = 0; i < n; ++i) { left[i] = 0; right[i] = 0; }

@@ -24,7 +24,8 @@ constexpr float kHoverIn = 75, kHoverOut = 200,       // light under the mouse
                 kFollow = 40,  kGlide = 140,          // a knob under the hand; a knob moved by something else
                 kTrail = 110,                         // what the playhead leaves behind
                 kFlash = 300,                         // light after a button fires
-                kUnfold = 170, kFold = 140;           // menus and panels
+                kUnfold = 170, kFold = 140,           // panels
+                kMenuIn = 110, kMenuOut = 90;         // every kind of menu
 
 bool reduced();                                       // does the system ask for less motion?
 void overrideReduced (int);                           // for tests: 0 or 1, -1 for the system's answer
@@ -104,24 +105,35 @@ private:
 
 // ---------------------------------------------------------------- Popups
 // Menus unroll when they open, light up row by row under the mouse, and fade out when they close.
-// JUCE builds and runs the menus exactly as before; this only watches their windows.
+// JUCE builds and runs them; Look puts them inside the plugin's window rather than in windows of their own, so that a menu
+// and what takes its place are always drawn together. Each menu is drawn once, into a picture that opening and closing
+// only move about, however long the list is.
 class Menus : private Client, private juce::ComponentListener
 {
 public:
     Menus();
     ~Menus() override;
-    juce::Component* stage = nullptr;                 // where the picture of a closing menu is shown
     void opened (juce::Component& window);
+    void leave (juce::Component& parent, juce::Image, juce::Rectangle<int> area);       // shows a last picture of something that has just gone, and fades it
     float lit (const void* item, bool highlighted);
     float fresh (const void* item);                   // 1 when a ticked item first appears, falling to 0
+    static float unrolled (float t);                  // part of the height that shows at a time from 0 to 1
+    static void edge (juce::Graphics&, float width, float y, float t);       // the line of light at the bottom of a menu that is unrolling
+    int numLeaving() const { return (int) ghosts.size(); }
+    float opening (const juce::Component&) const;     // for tests: how far along, 1 when open
 private:
-    struct Unroll; struct Ghost;
-    struct Window { juce::Component::SafePointer<juce::Component> component; std::unique_ptr<Unroll> effect; };
+    struct Picture; struct Ghost;
+    struct Window { juce::Component::SafePointer<juce::Component> component; Picture* picture; juce::Component::SafePointer<juce::Component> parent; juce::Rectangle<int> area; };
     std::vector<Window> windows;
     std::vector<std::unique_ptr<Ghost>> ghosts;
     std::map<const void*, Value> rows, ticks;
+    juce::VBlankAttachment screen; juce::Component::SafePointer<juce::Component> watched; double last = 0;
+    void run (juce::Component& on);                   // move with the screen until nothing moves
+    void frame();
+    void gone (Window&);
     bool step (float ms) override;
     void componentVisibilityChanged (juce::Component&) override;
+    void componentMovedOrResized (juce::Component&, bool, bool) override;
     void componentBeingDeleted (juce::Component&) override;
 };
 

@@ -1,4 +1,7 @@
 #include "PluginEditor.h"
+#include "Halo.h"
+#include "LfoEditor.h"
+#include "SampleEditor.h"
 #include "Skin.h"
 #include "Light.h"
 
@@ -41,10 +44,10 @@ void Wheel::paint (juce::Graphics& g)
 // ----------------------------------------------------------- Bend readout
 BendReadout::BendReadout (Ui& u, Wheel& w) : Ticking (u), ui (u), wheel (w)
 {
-    setTooltip ("How far the wheel is bending the pitch, in semitones. 0.50 is half a semitone, or 50 cents. Set the furthest it can go with Bend on the Oscillators tab.");
+    setTooltip ("How far the wheel is bending the pitch, in semitones. 0.50 is half a semitone, or 50 cents. Set the furthest it can go, up and down apart, in Options under MIDI.");
     wheel.moved = [this] { tick(); };
 }
-float BendReadout::semitones() const { return wheel.bend() * ui.proc.value ("bend"); }
+float BendReadout::semitones() const { const float b = wheel.bend(); return b * ui.proc.bendRange (b >= 0); }
 juce::String BendReadout::text (float st)
 {
     const int cents = juce::roundToInt (st * 100);
@@ -53,7 +56,7 @@ juce::String BendReadout::text (float st)
 void BendReadout::tick()
 {
     wheel.follow();
-    const float now = semitones(); const int range = (int) ui.proc.value ("bend");
+    const float now = semitones(); const int range = (int) ui.proc.bendRange (wheel.bend() >= 0);
     if (range != shownRange || std::abs (now - shown) > 0.0005f) { shown = now; shownRange = range; repaint(); }
 }
 void BendReadout::paint (juce::Graphics& g)
@@ -145,13 +148,14 @@ Header::Header (Ui& u, std::function<void (int)> showTab, std::function<void()> 
       preset ("", "Browse patches.", [this] { ui.openBrowser (Kind::Patch, {}); }),
       save ("Save", "Save this patch under a new name.", [this] { ui.openBrowser (Kind::Patch, {}); }),
       undo ("Undo", "Undo the last change.", [this] { ui.proc.undo(); }), redo ("Redo", "Redo.", [this] { ui.proc.redo(); }),
-      random ("Randomise", "Create a new random patch. Your sequence is kept, and Undo brings the old sound back.", [this] { ui.replacing ([this] { ui.proc.randomise (Kind::Patch); }); }),
-      init ("Init", "Start from a plain patch. Your sequence is kept.", [this] { ui.replacing ([this] { ui.proc.initialise (Kind::Patch); }); }),
-      options ("Options", "Opens the settings window.", std::move (showOptions)), analyser (u)
+      random ("Randomise", "Create a new random patch. The sequence stays, and Undo brings the old sound back.", [this] { ui.replacing ([this] { ui.proc.randomise (Kind::Patch); }); }),
+      init ("Init", "Start from a plain patch. A sequence of your own stays; one that belongs to the present sound goes with it.", [this] { ui.replacing ([this] { ui.proc.initialise (Kind::Patch); }); }),
+      options ("Options", "Opens the settings window. Click again to close it.", std::move (showOptions)), analyser (u)
 {
     for (auto* b : { &osc, &core, &fx, &seq, &matrix, &previous, &next, &preset, &save, &undo, &redo, &random, &init, &options }) addAndMakeVisible (b);
     addAndMakeVisible (analyser);
     preset.getProperties().set ("bare", true);
+    for (const auto& [b, t] : { std::pair (&osc, 0), std::pair (&core, 4), std::pair (&fx, 1), std::pair (&seq, 2), std::pair (&matrix, 3) }) b->getProperties().set ("tab", t);      // a source that is dragged over one opens its page
     setTab (0);
 }
 void Header::setTab (int t) { osc.setToggleState (t == 0, juce::dontSendNotification); fx.setToggleState (t == 1, juce::dontSendNotification); seq.setToggleState (t == 2, juce::dontSendNotification); matrix.setToggleState (t == 3, juce::dontSendNotification); core.setToggleState (t == 4, juce::dontSendNotification); }
@@ -171,6 +175,8 @@ void Header::resized()
 void Header::mouseDown (const juce::MouseEvent& e) { if (e.x < 314) replay(); }
 void Header::tick()
 {
+    // A lamp on the Sequencer tab: off, on and waiting, or on and playing
+    if (const int now = ui.proc.value ("seq_mode") < 0.5f ? 0 : ui.proc.currentStep() < 0 ? 1 : 2; now != seqLamp) { seqLamp = now; seq.getProperties().set ("lamp", now); seq.repaint(); }
     preset.setButtonText (ui.proc.presetName);
     undo.setEnabled (ui.proc.canUndo()); redo.setEnabled (ui.proc.canRedo());
     const float m = juce::jmax (ui.proc.peak.load(), meter * 0.86f);
@@ -243,10 +249,11 @@ void Footer::paint (juce::Graphics& g)
 Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscPage (ui), corePage (ui), fxPage (ui), seqPage (ui), matrixPage (ui)
 {
     if (! proc.settings().needsToBeSaved()) { proc.settings().reload(); proc.prefs->reload(); }      // another program may have saved since
-    look.menus.stage = this;
     setLookAndFeel (&look);
     ui.openBrowser = [this] (Kind k, juce::String unit) { openBrowser (k, unit); };
     ui.openTableEditor = [this] (int osc) { openTableEditor (osc); };
+    ui.openLfoEditor = [this] (int lfo) { openLfoEditor (lfo); };
+    ui.openSampleEditor = [this] { openSampleEditor(); };
     ui.openMatrix = [this] (int dest) { closeOverlay(); showTab (3); matrixPage.focusDestination (dest); };
     ui.typingDone = [this] { settleKeyboard(); };
     ui.replacing = [this] (std::function<void()> go)
@@ -258,15 +265,24 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
         question->addButton ("Replace", 1, juce::KeyPress (juce::KeyPress::returnKey)); question->addButton ("Keep it", 0, juce::KeyPress (juce::KeyPress::escapeKey));
         question->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<Editor> (this), go] (int answer) { if (safe != nullptr && answer == 1) go(); }), true);
     };
+    ui.confirm = [this] (const juce::String& title, const juce::String& message, const juce::String& yes, std::function<void()> go)
+    {
+        if (question != nullptr) return;
+        question = new juce::AlertWindow ({}, message, juce::MessageBoxIconType::NoIcon, this); question->setComponentID (title); question->setTitle (title); question->setLookAndFeel (&look);
+        question->addButton (yes, 1, juce::KeyPress (juce::KeyPress::returnKey)); question->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        question->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<Editor> (this), go] (int answer) { if (safe != nullptr && answer == 1) go(); }), true);
+    };
     ui.playFromKeyboard = [this] (bool on) { proc.settings().setValue (standalone() ? "typeToPlayApp" : "typeToPlay", on); proc.settings().saveIfNeeded(); setTyping (on); settleKeyboard(); };
-    header = std::make_unique<Header> (ui, [this] (int t) { closeOverlay(); showTab (t); }, [this] { playIntro(); }, [this] { openSettings(); });
+    header = std::make_unique<Header> (ui, [this] (int t) { closeOverlay(); showTab (t); }, [this] { playIntro(); }, [this] { toggleSettings(); });
     footer = std::make_unique<Footer> (ui);
 
     addAndMakeVisible (content);
-    content.setBounds (0, 0, kWidth, kHeight);
+    content.setBounds (0, 0, kWidth, kHeight); content.getProperties().set ("menuStage", true);
     content.addAndMakeVisible (*header); header->setBounds (0, 0, kWidth, kHeader);
     content.addAndMakeVisible (*footer); footer->setBounds (0, kHeight - kFooter, kWidth, kFooter);
-    for (juce::Component* c : { (juce::Component*) &oscPage, (juce::Component*) &corePage, (juce::Component*) &fxPage, (juce::Component*) &seqPage, (juce::Component*) &matrixPage }) { content.addChildComponent (c); c->setBounds (0, kHeader, kWidth, kPage); }
+    for (juce::Component* c : { (juce::Component*) &oscPage, (juce::Component*) &corePage, (juce::Component*) &fxPage, (juce::Component*) &seqPage, (juce::Component*) &matrixPage }) { content.addChildComponent (c); c->setBounds (0, kHeader, kWidth, kPage); theme::Halo::attach (*c); }
+    theme::Halo::attach (*header); theme::Halo::attach (*footer);
+    content.addChildComponent (patcher); patcher.setBounds (content.getLocalBounds());
     const int start = proc.prefs->startTab.load(); showTab (start == 5 ? juce::jlimit (0, 4, proc.settings().getIntValue ("lastTab", 0)) : juce::jlimit (0, 4, start));
 
     // The keyboard belongs to the host. Only what is typed into, or steered with keys, takes it on a click: text boxes,
@@ -297,13 +313,12 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
 }
 Editor::~Editor()
 {
-    stopTimer(); options.reset(); question.deleteAndZero();
+    stopTimer(); ContextMenu::dismiss(); options.reset(); question.deleteAndZero();
     proc.stopIntroSound();
     if (proc.prefs->startTab.load() == 5) proc.settings().setValue ("lastTab", tab);
     proc.settings().setValue ("scale", (double) getWidth() / kWidth);
     proc.settings().saveIfNeeded();
-    look.menus.stage = nullptr;
-    juce::PopupMenu::dismissAllActiveMenus();              // a menu is a window of its own and would outlive the artwork it draws
+    juce::PopupMenu::dismissAllActiveMenus();
     curtain.reset(); collapse.reset(); intro.reset(); overlay.reset();
     ui.typingDone = nullptr;
     removeMouseListener (this);
@@ -353,6 +368,8 @@ void Editor::mouseDown (const juce::MouseEvent& e)
 }
 bool Editor::keyPressed (const juce::KeyPress& k)
 {
+    if (k == juce::KeyPress::escapeKey && patcher.active()) { patcher.cancel(); return true; }
+    if (k == juce::KeyPress::escapeKey && ContextMenu::isOpen()) { ContextMenu::dismiss(); return true; }
     if (intro != nullptr && (standalone() || k == juce::KeyPress::escapeKey)) return intro->keyPressed (k);
     return ! writing() && footer->keyboard().typed (k);
 }
@@ -378,7 +395,7 @@ void Editor::present (std::unique_ptr<juce::Component> panel)
     const auto before = animate ? content.createComponentSnapshot (area, true, scale) : juce::Image();
     overlay = std::move (panel);
     matrixPage.wake (true);                     // no cables swinging behind a panel: each one would redraw all of it
-    content.addAndMakeVisible (*overlay); overlay->setBounds (area);
+    content.addAndMakeVisible (*overlay); overlay->setBounds (area); theme::Halo::attach (*overlay);
     if (overlay->isShowing()) overlay->grabKeyboardFocus();
     if (! animate) return;
     curtain = std::make_unique<motion::Curtain> (before, content.createComponentSnapshot (area, true, scale), area.withZeroOrigin().reduced (60, 26), [safe = juce::Component::SafePointer<Editor> (this)] { if (safe != nullptr) safe->curtain.reset(); });
@@ -388,6 +405,16 @@ void Editor::openTableEditor (int osc)
 {
     closeOverlay();
     present (std::make_unique<TableEditor> (ui, osc, [this] { closeOverlay(); }));
+}
+void Editor::openLfoEditor (int lfo)
+{
+    closeOverlay();
+    present (std::make_unique<LfoEditor> (ui, lfo, [this] { closeOverlay(); }));
+}
+void Editor::openSampleEditor()
+{
+    closeOverlay();
+    present (std::make_unique<SampleEditor> (ui, [this] { closeOverlay(); }));
 }
 void Editor::playIntro()
 {
@@ -407,9 +434,10 @@ void Editor::openSettings()
     h.playIntro = [this] { closeOverlay(); playIntro(); };
     h.scale = [this] { return (double) getWidth() / kWidth; };
     h.setScale = [this] (double z) { setSize (juce::roundToInt (kWidth * z), juce::roundToInt (bottom() * z)); };
-    options = std::make_unique<SettingsWindow> (ui, h, *this, (double) getWidth() / kWidth);
+    options = std::make_unique<SettingsWindow> (ui, h, *this, (double) getWidth() / kWidth); header->setOptions (true);
 }
-void Editor::closeSettings() { options.reset(); if (isShowing()) settleKeyboard(); }
+void Editor::toggleSettings() { if (options != nullptr) closeSettings(); else openSettings(); }
+void Editor::closeSettings() { options.reset(); header->setOptions (false); if (isShowing()) settleKeyboard(); }
 
 // Preferences may change in this window's settings or in those of another instance.
 void Editor::timerCallback() { if (const int now = proc.prefs->changes.load(); now != seenPrefs) applyPrefs(); }

@@ -1,5 +1,6 @@
 #include "Presets.h"
 #include "FactoryPresets.h"
+#include "Samples.h"
 
 namespace ht
 {
@@ -17,6 +18,8 @@ namespace
             case Kind::Seq:         return { factory::seqs, count (factory::seqs) };
             case Kind::FxUnit:      return { factory::units, count (factory::units) };
             case Kind::Core:        return { factory::cores, count (factory::cores) };
+            case Kind::Sampler:     return { factory::samplers, count (factory::samplers) };
+            case Kind::Shape:       return { factory::shapes, count (factory::shapes) };
             case Kind::Session:
             default:                return { nullptr, 0 };
         }
@@ -27,7 +30,8 @@ namespace
                                       "fm", "ring", "sub", "noise", "cut1", "cut2", "cut", "res1", "res2", "drv", "amp", "pan", "lfo1", "lfo2",
                                       "dist", "fxcut", "dly", "rev", "width",
                                       "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "amix", "bmix", "cmix", "dmix", "emix", "fmix", "gmix", "hmix", "imix", "jmix",      // FX A main .. FX J mix
-                                      "corex", "corey", "core", "coretune" };
+                                      "corex", "corey", "core", "coretune",
+                                      "lfo3", "smp", "smppan", "smppitch", "smppos", "smpsize", "smpdens", "smpspray", "smprand", "smpdet", "smpspread", "smpscan" };
     const juce::StringArray laneTokens { "on", "notes", "vel", "gate", "prob", "rat", "smod" };
 
     juce::String cleanName (const juce::String& s) { return juce::File::createLegalFileName (s.trim()).substring (0, 60); }
@@ -37,10 +41,14 @@ int PresetBank::factoryCount (Kind k) { return bank (k).second; }
 
 juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::String& unit, juce::StringArray* problems)
 {
-    const auto& def = bank (kind).first[index];
+    const auto& def = bank (kind).first[index]; return treeFor (kind, def.name, def.category, def.body, unit, problems);
+}
+
+juce::ValueTree PresetBank::treeFor (Kind kind, const juce::String& called, const juce::String& category, const juce::String& body, const juce::String& unit, juce::StringArray* problems)
+{
     juce::ValueTree tree ("HypertranceSynth"), params ("Params"), pattern ("Pattern");
     int slot = 1;
-    auto complain = [&] (const juce::String& t) { if (problems != nullptr) problems->add (juce::String (def.name) + ": " + t); };
+    auto complain = [&] (const juce::String& t) { if (problems != nullptr) problems->add (called + ": " + t); };
     auto route = [&] (int src, int dst, float amount, int via)
     {
         if (slot > kNumMatrix) { complain ("router is full"); return; }
@@ -64,7 +72,12 @@ juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::Strin
     };
     auto typeControls = [&] (int letter, int type) { for (int i = 0; i < 3; ++i) control (letter, 8 + i, distInfo (type).def[i]); };
 
-    const juce::String body (def.body);
+    if (kind == Kind::Shape)
+    {
+        juce::ValueTree s ("LfoShape"); s.setProperty ("name", called, nullptr); s.setProperty ("points", body, nullptr); tree.appendChild (s, nullptr);
+        if (LfoShape::fromString (body).points.size() != (size_t) juce::StringArray::fromTokens (body, " ", {}).size()) complain ("points");
+        return tree;
+    }
     for (const auto& token : juce::StringArray::fromTokens (body, " ", {}))
     {
         if (token.isEmpty()) continue;
@@ -93,6 +106,18 @@ juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::Strin
             if (c < 0 || v < fxType (id).controls[(size_t) c].min || v > fxType (id).controls[(size_t) c].max) { complain (token); continue; }
             control (letter, c, v); if (id == fxDist && c == 0) typeControls (letter, (int) v);
         }
+        else if (key == "samples" && (kind == Kind::Patch || kind == Kind::Sampler))
+        {
+            const auto name = val.replaceCharacter ('_', ' '); if (! samples::builtins().contains (name)) complain (token);
+            juce::ValueTree s ("Samples"); s.setProperty ("builtin", name, nullptr); tree.appendChild (s, nullptr);
+        }
+        else if (key.startsWith ("shape") && key.length() == 6 && kind == Kind::Patch)
+        {
+            const auto name = val.replaceCharacter ('_', ' '); const factory::Def* found = nullptr; for (const auto& d : factory::shapes) if (name == d.name) found = &d;
+            if (found == nullptr) { complain (token); continue; }
+            const int lfo = key.getLastCharacter() - '1'; juce::ValueTree s ("LfoShape"); s.setProperty ("lfo", lfo, nullptr); s.setProperty ("name", name, nullptr); s.setProperty ("points", found->body, nullptr); tree.appendChild (s, nullptr);
+            params.setProperty ("l" + juce::String (lfo + 1) + "_shape", kDrawnShape, nullptr);
+        }
         else if (key == "order") tree.setProperty ("fxOrder", val.replaceCharacter (',', ' '), nullptr);
         else if (const int lane = kind == Kind::Seq ? laneTokens.indexOf (key) : -1; lane >= 0)
         {
@@ -112,10 +137,10 @@ juce::ValueTree PresetBank::factoryTree (Kind kind, int index, const juce::Strin
         }
         else complain (token);
     }
-    if (kind == Kind::Patch)
+    if (kind == Kind::Patch && ! body.contains ("mod=m"))
     {
-        // Every factory patch offers the same four performance macros. Drums swap the last two for grit and tuning.
-        const bool drum = juce::String (def.category).startsWith (kPercussion), hasUnison = body.contains ("o1_uni") || body.contains ("o2_uni");
+        // A patch that does not assign the macros itself gets the same four performance macros as the others. Drums swap the last two for grit and tuning.
+        const bool drum = category.startsWith (kPercussion), hasUnison = body.contains ("o1_uni") || body.contains ("o2_uni");
         route (12, dCut1, 0.45f, 0);
         route (13, dRevMix, 0.5f, 0);
         if (drum) { route (14, body.contains ("fx_dist_on=1") ? dDist : dDrive1, 0.45f, 0); route (15, dPitch, 0.5f, 0); }
@@ -134,6 +159,8 @@ juce::String PresetBank::extension (Kind k)
         case Kind::FxChainKind: return ".htfx";
         case Kind::FxUnit:      return ".htunit";
         case Kind::Core:        return ".htcore";
+        case Kind::Sampler:     return ".htsmp";
+        case Kind::Shape:       return ".htlfo";
         case Kind::Seq:         return ".htseq";
         case Kind::Patch: case Kind::Session:
         default:                return ".htpatch";
@@ -153,6 +180,8 @@ juce::File PresetBank::folder (Kind k, const juce::String& unit)
         case Kind::FxChainKind: return root.getChildFile ("Effect chains");
         case Kind::FxUnit:      return root.getChildFile ("Effects").getChildFile (unit.upToFirstOccurrenceOf ("@", false, false).trimCharactersAtEnd ("_"));
         case Kind::Core:        return root.getChildFile ("Engine Core");
+        case Kind::Sampler:     return root.getChildFile ("Sampler");
+        case Kind::Shape:       return root.getChildFile ("LFO shapes");
         case Kind::Seq:         return root.getChildFile ("Sequences");
         case Kind::Patch: case Kind::Session:
         default:                return root.getChildFile ("Patches");
@@ -168,28 +197,116 @@ std::vector<PresetInfo> PresetBank::list (Kind kind, const juce::String& unit) c
         if (kind == Kind::FxUnit && unit.upToFirstOccurrenceOf ("@", false, false) != defs[i].category) continue;
         PresetInfo p;
         p.name = defs[i].name;
-        p.category = kind == Kind::FxUnit ? "Factory" : defs[i].category;
+        p.category = p.home = kind == Kind::FxUnit ? "Factory" : defs[i].category;
         p.author = "Factory";
         p.tags = juce::StringArray::fromTokens (defs[i].tags, ",", {});
         p.factoryIndex = i;
         out.push_back (p);
     }
     for (const auto& f : folder (kind, unit).findChildFiles (juce::File::findFiles, true, "*" + extension (kind)))
-        if (auto xml = juce::parseXML (f))
+        if (auto xml = f.getSize() < 1024 * 1024 && kind != Kind::Sampler ? juce::parseXML (f) : juce::XmlDocument (f).getDocumentElement (true))          // of a large file, with samples in it, only the head
         {
             PresetInfo p;
             p.name = f.getFileNameWithoutExtension();
-            p.category = xml->getStringAttribute ("category", "User");
+            p.category = p.home = xml->getStringAttribute ("category", "User");
             p.author = "User";
             p.tags = juce::StringArray::fromTokens (xml->getStringAttribute ("tags"), ",", {});
             p.tags.trim();
             p.tags.removeEmptyStrings();
             p.file = f;
             if (const auto* params = xml->getChildByName ("Params"); kind == Kind::Patch && params != nullptr && xml->getChildByName ("Pattern") != nullptr)
-                p.hasPattern = params->getDoubleAttribute ("seq_mode") > 0.5;
+                p.hasPattern = xml->getBoolAttribute ("withSequence") || params->getDoubleAttribute ("seq_mode") > 0.5;        // before version 3 every patch had a pattern, used or not
             out.push_back (p);
         }
+    const auto& shelf = organiser.shelf (shelfOf (kind, unit));
+    for (auto& p : out) if (const auto at = shelf.place.find (p.key()); at != shelf.place.end()) p.category = at->second;
+    return arranged (kind, "All", std::move (out), unit);
+}
+
+// ------------------------------------------------- The person's arrangement
+juce::String PresetBank::shelfOf (Kind k, const juce::String& unit) { return extension (k).substring (1) + (k == Kind::FxUnit ? "/" + unit.upToFirstOccurrenceOf ("@", false, false) : juce::String()); }
+
+juce::StringArray PresetBank::factoryCategories (Kind kind, const juce::String& unit)
+{
+    juce::StringArray out; const auto [defs, n] = bank (kind); juce::ignoreUnused (unit);
+    if (kind == Kind::FxUnit) return { "Factory" };
+    for (int i = 0; i < n; ++i)
+    {
+        const juce::String c (defs[i].category), parent = c.upToFirstOccurrenceOf ("/", false, false); out.addIfNotAlreadyThere (parent);
+        if (parent != c && ! out.contains (c)) { int at = out.indexOf (parent) + 1; while (at < out.size() && out[at].startsWith (parent + "/")) ++at; out.insert (at, c); }        // each group's members together below it
+    }
+    int next = out.indexOf (juce::String (kPercussion) + "Kicks"); for (const char* c : { "Techno kicks", "Hard kicks" }) if (const int at = out.indexOf (juce::String (kPercussion) + c); at > next && next >= 0) out.move (at, ++next);      // added later, but they belong beside the other kicks
     return out;
+}
+bool PresetBank::isFactoryCategory (Kind k, const juce::String& name, const juce::String& unit) { return factoryCategories (k, unit).contains (name, true); }
+juce::StringArray PresetBank::categories (Kind kind, const juce::String& unit) const
+{
+    auto out = factoryCategories (kind, unit); out.addArray (organiser.shelf (shelfOf (kind, unit)).categories);
+    for (const auto& p : list (kind, unit)) if (p.category != "User") out.addIfNotAlreadyThere (p.category, true);                  // written into a preset by hand
+    return out;
+}
+juce::Result PresetBank::checkName (Kind kind, const juce::String& name, const juce::String& unit) const
+{
+    if (name.isEmpty()) return juce::Result::fail ("A category needs a name.");
+    if (name.length() > 40) return juce::Result::fail ("That name is too long.");
+    if (name.containsAnyOf ("/\\\"<>")) return juce::Result::fail ("A name cannot contain / \\ \" < or >.");
+    if (juce::StringArray { "All", "Favourites", "User" }.contains (name, true) || categories (kind, unit).contains (name, true)) return juce::Result::fail ("There is already a category called " + name + ".");
+    return juce::Result::ok();
+}
+juce::Result PresetBank::addCategory (Kind kind, const juce::String& raw, const juce::String& unit)
+{
+    const auto name = raw.trim(); if (const auto r = checkName (kind, name, unit); r.failed()) return r;
+    return organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s) { s.categories.add (name); }) ? juce::Result::ok() : juce::Result::fail ("Could not write the arrangement.");
+}
+juce::Result PresetBank::renameCategory (Kind kind, const juce::String& old, const juce::String& raw, const juce::String& unit)
+{
+    const auto name = raw.trim(); if (name == old) return juce::Result::ok();
+    if (isFactoryCategory (kind, old, unit)) return juce::Result::fail ("The factory's categories keep their names.");
+    if (! name.equalsIgnoreCase (old)) { if (const auto r = checkName (kind, name, unit); r.failed()) return r; } else if (name.isEmpty()) return juce::Result::fail ("A category needs a name.");
+    juce::StringArray members; for (const auto& p : list (kind, unit)) if (p.category == old) members.add (p.key());
+    return organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s)
+    {
+        if (const int i = s.categories.indexOf (old); i >= 0) s.categories.set (i, name); else s.categories.add (name);
+        for (const auto& k : members) s.place[k] = name;
+        if (auto o = s.order.extract (old); ! o.empty()) { o.key() = name; s.order.insert (std::move (o)); }
+    }) ? juce::Result::ok() : juce::Result::fail ("Could not write the arrangement.");
+}
+juce::Result PresetBank::removeCategory (Kind kind, const juce::String& name, const juce::String& unit)
+{
+    if (isFactoryCategory (kind, name, unit)) return juce::Result::fail ("The factory's categories cannot be deleted.");
+    std::vector<PresetInfo> members; for (const auto& p : list (kind, unit)) if (p.category == name) members.push_back (p);
+    return organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s)
+    {
+        s.categories.removeString (name); s.order.erase (name);
+        for (const auto& p : members) if (p.isFactory() || (p.home != name && p.home != "User")) s.place.erase (p.key()); else s.place[p.key()] = "User";
+        for (auto it = s.place.begin(); it != s.place.end();) it = it->second == name ? s.place.erase (it) : std::next (it);                     // of presets that are not here at the moment
+    }) ? juce::Result::ok() : juce::Result::fail ("Could not write the arrangement.");
+}
+juce::Result PresetBank::move (Kind kind, const PresetInfo& p, const juce::String& to, const juce::String& unit)
+{
+    if (p.isFactory() && to == "User") return juce::Result::fail ("Factory presets cannot go to User. It shows what you have made.");
+    return organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s) { if (to == p.home || to.isEmpty()) s.place.erase (p.key()); else s.place[p.key()] = to; for (auto& [view, list_] : s.order) if (view != "All" && view != "User" && view != "Favourites" && view != to && ! to.startsWith (view + "/")) list_.removeString (p.key()); })
+        ? juce::Result::ok() : juce::Result::fail ("Could not write the arrangement.");
+}
+bool PresetBank::hasOrder (Kind kind, const juce::String& view, const juce::String& unit) const { const auto& s = organiser.shelf (shelfOf (kind, unit)); return s.order.count (view) > 0; }
+void PresetBank::setOrder (Kind kind, const juce::String& view, const juce::StringArray& keys, const juce::String& unit)
+{
+    organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s) { if (keys.isEmpty()) s.order.erase (view); else s.order[view] = keys; });
+}
+std::vector<PresetInfo> PresetBank::arranged (Kind kind, const juce::String& view, std::vector<PresetInfo> all, const juce::String& unit) const
+{
+    const auto& s = organiser.shelf (shelfOf (kind, unit)); const auto o = s.order.find (view); if (o == s.order.end()) return all;
+    std::map<juce::String, int> rank; for (int i = 0; i < o->second.size(); ++i) rank[o->second[i]] = i;
+    auto at = [&rank] (const PresetInfo& p) { const auto r = rank.find (p.key()); return r == rank.end() ? 1 << 30 : r->second; };                      // new ones come last
+    std::stable_sort (all.begin(), all.end(), [&at] (const PresetInfo& a, const PresetInfo& b) { return at (a) < at (b); }); return all;
+}
+void PresetBank::follow (Kind kind, const juce::String& unit, const juce::String& oldKey, const juce::String& newKey) const
+{
+    organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s)
+    {
+        if (const auto p = s.place.find (oldKey); p != s.place.end()) { const auto c = p->second; s.place.erase (p); if (newKey.isNotEmpty()) s.place[newKey] = c; }
+        for (auto& [view, list_] : s.order) if (const int i = list_.indexOf (oldKey); i >= 0) { if (newKey.isEmpty()) list_.remove (i); else list_.set (i, newKey); }
+    });
 }
 
 bool PresetBank::load (Kind kind, const PresetInfo& info, const juce::String& unit)
@@ -197,34 +314,48 @@ bool PresetBank::load (Kind kind, const PresetInfo& info, const juce::String& un
     juce::ValueTree tree;
     if (info.isFactory()) tree = factoryTree (kind, info.factoryIndex, unit);
     else if (auto xml = juce::parseXML (info.file)) tree = juce::ValueTree::fromXml (*xml);
+    if (kind == Kind::Shape) if (auto s = tree.getChildWithName ("LfoShape"); s.isValid()) s.setProperty ("name", info.name, nullptr);
     if (! tree.hasType ("HypertranceSynth")) return false;
 
+    if (kind == Kind::Patch)
+    {
+        const bool has = hasPattern (info), clears = ! has && proc.sequenceState().owned;
+        proc.beginEdit (! (has || clears)); proc.loadTree (tree, kind, unit); proc.presetName = info.name;
+        if (has) loadSequence (info, tree); else if (clears) proc.clearSequence();
+        proc.setSequenceOwned (has); return true;
+    }
     proc.beginEdit (kind != Kind::Seq);
     proc.loadTree (tree, kind, unit);
-    if (kind == Kind::Patch) proc.presetName = info.name;
+    if (kind == Kind::Seq) proc.markSequenceClean (info.name, SequenceFrom::library);
     return true;
 }
 
-PresetInfo PresetBank::patternNamed (const juce::String& name) const
+int PresetBank::factoryPatternFor (const juce::String& patch)
 {
-    auto wanted = name;
-    for (const auto& [patch, pattern] : factory::patternFor) if (name == patch) wanted = pattern;
-    for (const auto& s : list (Kind::Seq)) if (s.name == wanted) return s;
-    return {};
+    auto wanted = patch; for (const auto& [name, pattern] : factory::patternFor) if (patch == name) wanted = pattern;
+    for (int i = 0; i < factoryCount (Kind::Seq); ++i) if (wanted == factory::seqs[i].name) return i;
+    return -1;
 }
-bool PresetBank::hasPattern (const PresetInfo& patch) const { return patch.hasPattern || patternNamed (patch.name).name.isNotEmpty(); }
+bool PresetBank::hasPattern (const PresetInfo& patch) const { return patch.isFactory() ? factoryPatternFor (patch.name) >= 0 : patch.hasPattern; }
+bool PresetBank::loadSequence (const PresetInfo& patch, const juce::ValueTree& file)
+{
+    if (! hasPattern (patch)) return false;
+    proc.loadTree (patch.isFactory() ? factoryTree (Kind::Seq, factoryPatternFor (patch.name), {}) : file, Kind::Seq); proc.markSequenceClean (patch.name, SequenceFrom::sound); return true;
+}
 bool PresetBank::loadPattern (const PresetInfo& patch)
 {
-    if (patch.hasPattern) return load (Kind::Seq, patch);         // the old file holds everything a sequencer preset does
-    const auto s = patternNamed (patch.name);
-    return s.name.isNotEmpty() && load (Kind::Seq, s);
+    juce::ValueTree tree; if (! patch.isFactory()) if (auto xml = juce::parseXML (patch.file)) tree = juce::ValueTree::fromXml (*xml);
+    if (! hasPattern (patch) || (! patch.isFactory() && ! tree.isValid())) return false;
+    proc.beginEdit(); return loadSequence (patch, tree);
 }
 
-juce::Result PresetBank::save (Kind kind, const juce::String& rawName, const juce::String& category, const juce::String& tags, const juce::String& unit)
+static void putSequence (juce::ValueTree&, const Processor&);
+juce::Result PresetBank::save (Kind kind, const juce::String& rawName, const juce::String& category, const juce::String& tags, const juce::String& unit, bool withSequence)
 {
     const auto name = cleanName (rawName);
     if (name.isEmpty()) return juce::Result::fail ("Type a name first.");
-    auto tree = proc.saveTree (kind, unit);
+    auto tree = proc.saveTree (kind, unit); const bool sequence = kind == Kind::Patch && withSequence && ! proc.sequenceEmpty();
+    if (sequence) putSequence (tree, proc);
     tree.setProperty ("category", category.trim().isEmpty() ? "User" : category.trim(), nullptr);
     tree.setProperty ("tags", tags, nullptr);
     const auto dir = folder (kind, unit);
@@ -232,11 +363,16 @@ juce::Result PresetBank::save (Kind kind, const juce::String& rawName, const juc
     const auto file = dir.getChildFile (name + extension (kind));
     auto xml = tree.createXml();
     if (xml == nullptr || ! xml->writeTo (file)) return juce::Result::fail ("Could not write to " + dir.getFullPathName());
-    if (kind == Kind::Patch) { proc.presetName = name; proc.markClean(); }
+    {   // it goes where the category says, also if one of this name was somewhere else before
+        const auto c = category.trim(), k = "U/" + name;
+        organiser.change (shelfOf (kind, unit), [&] (Organiser::Shelf& s) { s.place.erase (k); if (c.isNotEmpty() && c != "User" && ! isFactoryCategory (kind, c, unit)) s.categories.addIfNotAlreadyThere (c, true); });
+    }
+    if (kind == Kind::Patch) { proc.presetName = name; proc.markClean(); proc.setSequenceOwned (sequence); if (sequence) proc.markSequenceClean (name, SequenceFrom::sound); }
+    if (kind == Kind::Seq) proc.markSequenceClean (name, SequenceFrom::library);
     return juce::Result::ok();
 }
 
-juce::Result PresetBank::rename (const PresetInfo& p, const juce::String& rawName)
+juce::Result PresetBank::rename (Kind kind, const PresetInfo& p, const juce::String& rawName, const juce::String& unit)
 {
     const auto name = cleanName (rawName);
     if (p.isFactory()) return juce::Result::fail ("Factory presets cannot be renamed. Save a copy instead.");
@@ -244,10 +380,21 @@ juce::Result PresetBank::rename (const PresetInfo& p, const juce::String& rawNam
     const auto target = p.file.getSiblingFile (name + p.file.getFileExtension());
     if (target == p.file) return juce::Result::ok();
     if (target.exists()) return juce::Result::fail ("A preset with that name already exists.");
-    return p.file.moveFileTo (target) ? juce::Result::ok() : juce::Result::fail ("Could not rename the file.");
+    if (! p.file.moveFileTo (target)) return juce::Result::fail ("Could not rename the file.");
+    const bool star = isFavourite (kind, p.name); follow (kind, unit, p.key(), "U/" + name); if (star) { toggleFavourite (kind, p.name); toggleFavourite (kind, name); }
+    const auto from = kind == Kind::Patch ? SequenceFrom::sound : SequenceFrom::library;
+    if (kind == Kind::Patch && proc.presetName == p.name) proc.presetName = name;
+    if ((kind == Kind::Patch || kind == Kind::Seq) && proc.sequenceState().from == from && proc.sequenceState().name == p.name) proc.renameSequence (name);
+    return juce::Result::ok();
 }
 
-bool PresetBank::remove (const PresetInfo& p) { return ! p.isFactory() && p.file.moveToTrash(); }
+bool PresetBank::remove (Kind kind, const PresetInfo& p, const juce::String& unit)
+{
+    if (p.isFactory() || ! p.file.moveToTrash()) return false;
+    bool twin = false; for (const auto& q : list (kind, unit)) twin = twin || q.name == p.name;          // a factory preset of the same name keeps the star
+    follow (kind, unit, p.key(), {}); if (! twin && isFavourite (kind, p.name)) toggleFavourite (kind, p.name);
+    return true;
+}
 
 int PresetBank::numberOf (const juce::String& patch) const
 {
@@ -263,6 +410,31 @@ bool PresetBank::step (int delta)
     const int n = (int) all.size();
     const int next = at < 0 ? (delta > 0 ? 0 : n - 1) : (at + delta + n) % n;
     return load (Kind::Patch, all[(size_t) next]);
+}
+
+bool PresetBank::stepPattern (int delta)
+{
+    const auto all = list (Kind::Seq); const int n = (int) all.size(); if (n == 0) return false;
+    const auto& now = proc.sequenceState(); int at = -1;
+    if (now.from == SequenceFrom::library) for (int i = 0; i < n; ++i) if (all[(size_t) i].name == now.name) { at = i; break; }
+    if (now.from == SequenceFrom::sound) if (const int k = factoryPatternFor (now.name); k >= 0) for (int i = 0; i < n; ++i) if (all[(size_t) i].factoryIndex == k) { at = i; break; }
+    return load (Kind::Seq, all[(size_t) (at < 0 ? (delta > 0 ? 0 : n - 1) : (at + delta + n) % n)]);
+}
+static void putSequence (juce::ValueTree& tree, const Processor& proc)      // in the form that versions 1 and 2 used, so that a pattern preset and a patch read the same way
+{
+    const auto seq = proc.saveTree (Kind::Seq); auto params = tree.getChildWithName ("Params"); const auto more = seq.getChildWithName ("Params");
+    for (int i = 0; i < more.getNumProperties(); ++i) params.setProperty (more.getPropertyName (i), more[more.getPropertyName (i)], nullptr);
+    if (const auto old = tree.getChildWithName ("Pattern"); old.isValid()) tree.removeChild (old, nullptr);
+    tree.appendChild (seq.getChildWithName ("Pattern").createCopy(), nullptr); tree.setProperty ("withSequence", true, nullptr);
+}
+juce::Result PresetBank::storeSequence (const PresetInfo& p)
+{
+    if (p.isFactory()) return juce::Result::fail ("Factory sounds cannot be changed.");
+    if (proc.sequenceEmpty()) return juce::Result::fail ("There are no notes to keep.");
+    auto xml = juce::parseXML (p.file); auto tree = xml != nullptr ? juce::ValueTree::fromXml (*xml) : juce::ValueTree(); if (! tree.hasType ("HypertranceSynth")) return juce::Result::fail ("That file could not be read.");
+    putSequence (tree, proc); xml = tree.createXml(); if (xml == nullptr || ! xml->writeTo (p.file)) return juce::Result::fail ("Could not write the file.");
+    if (p.name == proc.presetName) { proc.setSequenceOwned (true); proc.markSequenceClean (p.name, SequenceFrom::sound); }
+    return juce::Result::ok();
 }
 
 static juce::String favouriteKey (Kind k) { return "favourites" + PresetBank::extension (k).replaceCharacter ('.', '_'); }

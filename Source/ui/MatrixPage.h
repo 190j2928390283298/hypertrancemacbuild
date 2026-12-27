@@ -100,7 +100,7 @@ private:
     void cancelPlugging();
     void dropGhost (const Rope&, juce::Colour, bool falling, juce::Point<float> home = {});
     void say (const juce::String&);
-    void showMenu (int slot);
+    juce::PopupMenu menu (int slot);
     void refreshStrip();
     void dirty (juce::Rectangle<float>);
     juce::Rectangle<int> areaOf (const Rope&) const;

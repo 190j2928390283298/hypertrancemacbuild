@@ -23,7 +23,7 @@ double Sequencer::stepBeats (int rate)
 void Sequencer::reset()
 {
     numEvents = numKeys = arpIndex = 0;
-    beat = 0;
+    beat = origin = 0; sinceRestart = sinceStep = 1.0e9; lastStep = -1;
     mode = Off;
     uiStep = -1;
 }
@@ -47,6 +47,12 @@ void Sequencer::emitDue (juce::MidiBuffer& out, int from, int to)
     for (int i = 0; i < numEvents; ++i) events[(size_t) i].wait -= span;
 }
 
+void Sequencer::releaseAll (juce::MidiBuffer& out, int offset)
+{
+    for (int i = 0; i < numEvents; ++i) if (! events[(size_t) i].on) out.addEvent (juce::MidiMessage::noteOff (1, events[(size_t) i].note), offset);
+    numEvents = 0;
+}
+
 void Sequencer::schedule (double wait, int note, float vel, double length)
 {
     if (numEvents > (int) events.size() - 2) return;
@@ -54,7 +60,7 @@ void Sequencer::schedule (double wait, int note, float vel, double length)
     events[(size_t) numEvents++] = { wait + length, note, 0, false };
 }
 
-void Sequencer::trigger (juce::MidiBuffer& out, juce::int64 k, int offset, double samplesPerBeat, const Patch& p, const Pattern& pat)
+void Sequencer::trigger (juce::MidiBuffer& out, juce::int64 k, int offset, double samplesPerBeat, const Patch& p, const Pattern& pat, int onlyKey)
 {
     if (numKeys == 0) return;
     const int length = juce::jlimit (1, kMaxSteps, (int) p.seq.steps), dir = (int) p.seq.dir, octaves = juce::jlimit (1, 4, (int) p.seq.octaves);
@@ -79,7 +85,8 @@ void Sequencer::trigger (juce::MidiBuffer& out, juce::int64 k, int offset, doubl
     const double len = stepBeats ((int) p.seq.rate) * samplesPerBeat;
     const int repeats = juce::jlimit (1, 8, (int) pat.get (laneRatchet, step));
     const double part = len / repeats;
-    double gate = part * juce::jmin (2.0f, pat.get (laneGate, step) * p.seq.gate);
+    const float held = pat.get (laneGate, step);                  // in steps. Above 1 the note lasts into the steps after it
+    double gate = part * (held > 1.0f ? juce::jmin ((float) kMaxSteps, held * p.seq.gate) : juce::jmin (2.0f, held * p.seq.gate));
     if (repeats > 1)               gate = juce::jmin (gate, part * 0.9);
     else if (gate >= part * 0.995) gate += len * 0.02;            // full gates overlap, so Legato mode can slide
 
@@ -104,7 +111,7 @@ void Sequencer::trigger (juce::MidiBuffer& out, juce::int64 k, int offset, doubl
     if (mode == Steps)
     {
         const int shift = (int) pat.get (laneNote, step) + 12 * (cycle % octaves);
-        for (int i = 0; i < numKeys; ++i) play (keys[(size_t) i].note + shift, keys[(size_t) i].vel);
+        for (int i = 0; i < numKeys; ++i) if (onlyKey < 0 || keys[(size_t) i].note == onlyKey) play (keys[(size_t) i].note + shift, keys[(size_t) i].vel);
         return;
     }
 
@@ -126,19 +133,23 @@ void Sequencer::advance (juce::MidiBuffer& out, int from, int to, double bpm, co
 {
     if (to <= from) return;
     const double spb = sr * 60.0 / bpm, end = beat + (to - from) / spb, len = stepBeats ((int) p.seq.rate);
+    // Positions are rounded, by hosts as well. A step belongs to a stretch when it begins at most half a sample before it,
+    // and to the next one otherwise, so that none is left out or played twice where two stretches meet.
+    const double slack = 0.5 / spb;
     if (numKeys > 0)
         for (auto k = (juce::int64) std::floor (beat / len) - 1; ; ++k)
         {
             const double start = stepStart (k, len, p.seq.swing);
-            if (start >= end) break;
-            if (start < beat - 1.0e-9) continue;
+            if (start >= end - slack) break;
+            if (start < beat - slack || (k == lastStep && sinceStep < 0.5 * len * spb)) continue;
             const int at = juce::jlimit (0, to - from - 1, (int) std::ceil ((start - beat) * spb - 1.0e-4));
             emitDue (out, from, from + at);                       // events count down from the segment start
             trigger (out, k, from + at, spb, p, pat);
-            from += at;
+            from += at; sinceStep = 0; lastStep = k;
             beat += at / spb;
         }
     emitDue (out, from, to);
+    sinceStep += to - from;
     beat = end;
 }
 
@@ -166,7 +177,10 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
         numKeys = kept;
     }
     const double spb = sr * 60.0 / bpm;
-    if (playing) beat = ppq;
+    const bool restarts = p.seq.retrig > 0.5f;
+    if (! restarts || ! playing) origin = 0;
+    if (playing) beat = ppq - origin;
+    auto forward = [&] (int from, int to) { advance (out, from, to, bpm, p, pat); sinceRestart += to - from; };
 
     int pos = 0;
     for (const auto meta : in)
@@ -178,7 +192,7 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
             out.addEvent (msg, meta.samplePosition);
             continue;
         }
-        advance (out, pos, at, bpm, p, pat);
+        forward (pos, at);
         pos = at;
 
         if (msg.isNoteOn())
@@ -191,9 +205,25 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
             bool found = false;
             for (int i = 0; i < numKeys; ++i) if (keys[(size_t) i].note == key.note) { keys[(size_t) i] = key; found = true; }
             if (! found && numKeys < (int) keys.size()) keys[(size_t) numKeys++] = key;
-            if (starting)
+            if (restarts)
+            {
+                // Every new note begins the pattern again. Keys of one chord never arrive at quite the same moment: the
+                // ones that follow within 30 ms join the first instead of beginning once more.
+                if (! starting && ! found && sinceRestart < 0.03 * sr)
+                {
+                    if (mode == Steps && sinceRestart > 0) { const double len = stepBeats ((int) p.seq.rate); const auto k = (juce::int64) std::floor (beat / len - 1.0e-9); if (pos < numSamples) trigger (out, juce::jmax ((juce::int64) 0, k), pos, spb, p, pat, key.note); }
+                }
+                else
+                {
+                    if (pos < numSamples || ! playing) { releaseAll (out, juce::jmin (pos, numSamples - 1)); }
+                    if (playing) origin += beat;
+                    beat = 0; arpIndex = 0; sinceRestart = 0; lastStep = -1;
+                }
+            }
+            else if (starting)
             {
                 arpIndex = 0;
+                lastStep = -1;
                 if (! playing) beat = 0;                          // free-running: the pattern starts with the key
                 else
                 {
@@ -202,7 +232,7 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
                     const auto k = (juce::int64) std::floor (beat / len + 1.0e-9);
                     const double late = beat - stepStart (k, len, p.seq.swing);
                     if (late > 1.0e-9 && late * spb < 0.03 * sr && late < len * 0.4 && pos < numSamples)
-                        trigger (out, k, pos, spb, p, pat);
+                        { trigger (out, k, pos, spb, p, pat); lastStep = k; sinceStep = 0; }
                 }
             }
         }
@@ -224,11 +254,11 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
         if (numKeys == 0)                                         // stop: drop queued repeats, let current gates finish
         {
             for (int i = 0; i < numEvents;)
-                if (events[(size_t) i].on) events[(size_t) i] = events[(size_t) --numEvents]; else ++i;
+                if (events[(size_t) i].on) events[(size_t) i] = events[(size_t) --numEvents]; else { events[(size_t) i].wait = juce::jmin (events[(size_t) i].wait, 2.03 * stepBeats ((int) p.seq.rate) * spb); ++i; }        // a long note does not outlive the key by more than a moment
             uiStep = -1;
         }
     }
-    advance (out, pos, numSamples, bpm, p, pat);
+    forward (pos, numSamples);
 }
 
 juce::MidiFile Sequencer::exportMidi (const Patch& source, const Pattern& pat, const juce::Array<int>& held, double bpm)
@@ -237,7 +267,7 @@ juce::MidiFile Sequencer::exportMidi (const Patch& source, const Pattern& pat, c
     constexpr double rate = 48000;
     Patch p = source;
     if ((int) p.seq.mode == Off) p.seq.mode = Steps;
-    p.seq.latch = 0;
+    p.seq.latch = 0; p.seq.retrig = 0;
 
     Sequencer s;
     s.prepare (rate);

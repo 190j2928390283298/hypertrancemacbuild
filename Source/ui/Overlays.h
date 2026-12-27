@@ -4,7 +4,7 @@
 
 namespace ht
 {
-class Browser : public juce::Component, private juce::ListBoxModel
+class Browser : public juce::Component, private juce::ListBoxModel, private juce::Timer
 {
 public:
     Browser (Ui&, Kind, const juce::String& unit, std::function<void()> close);
@@ -12,7 +12,36 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    // For tests
+    juce::ListBox& rows() { return list; }
+    const std::vector<PresetInfo>& listed() const { return shown; }
+    juce::TextButton* categoryButton (const juce::String& id) const { for (auto* b : categoryButtons) if (b->getComponentID() == id) return b; return nullptr; }
+    juce::TextEditor* renaming() const { return box.get(); }
+    juce::Component* rowComponent (int row) const { return list.getComponentForRowNumber (row); }
+    struct Landing { enum What { nowhere, between, category } what = nowhere; int at = -1; juce::String id, message; bool allowed = false; };
+    const Landing& landing() const { return target; }
 private:
+    // Receives the mouse for one row, so that a right-click or the start of a drag never counts as choosing a preset
+    struct Row : juce::Component
+    {
+        Browser& b; int row = 0; bool dragging = false;
+        explicit Row (Browser& o) : b (o) { setMouseClickGrabsKeyboardFocus (false); }
+        void mouseDown (const juce::MouseEvent&) override;
+        void mouseDrag (const juce::MouseEvent&) override;
+        void mouseUp (const juce::MouseEvent&) override;
+        void mouseDoubleClick (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu() && e.x >= 34 && ! dragging) b.close(); }
+    };
+    struct Category : juce::TextButton
+    {
+        Browser& b; bool own;
+        Category (Browser& o, const juce::String& id, const juce::String& caption, bool mine) : TextButton (caption), b (o), own (mine) { setComponentID (id); setWantsKeyboardFocus (false); setMouseClickGrabsKeyboardFocus (false); }
+        void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) b.categoryMenu (*this, e); else TextButton::mouseDown (e); }
+        void mouseUp (const juce::MouseEvent& e) override   { if (! e.mods.isPopupMenu()) TextButton::mouseUp (e); }
+        void paintButton (juce::Graphics&, bool, bool) override;
+    };
+    // Everything a drag shows, above the rest: the preset in the hand, and where it would go
+    struct Above : juce::Component { Browser& b; explicit Above (Browser& o) : b (o) { setInterceptsMouseClicks (false, false); } void paint (juce::Graphics&) override; } above { *this };
+
     Ui& ui; Kind kind; juce::String unit; std::function<void()> close;
     std::vector<PresetInfo> all, shown;
     juce::StringArray categories;
@@ -20,21 +49,40 @@ private:
     bool statusIsError = false, confirmDelete = false;
     juce::TextEditor search, name, categoryBox, tags;
     juce::ListBox list { "Presets", this };
-    juce::OwnedArray<juce::TextButton> categoryButtons;
-    Action save, rename, remove, pattern, folder, done;
+    juce::Viewport side; juce::Component sideList; juce::OwnedArray<Category> categoryButtons;
+    Action save, rename, remove, pattern, folder, done, newCategory;
+    juce::ToggleButton withSequence { "With its MIDI sequence" };
+    std::unique_ptr<juce::TextEditor> box;                  // a name being changed in place
+    int held = -1; juce::Point<float> hand; Landing target; bool real = false;       // real: a mouse button is down, so its release cannot be missed
 
     void refresh();
     void filter();
+    void layoutSide();
     void say (const juce::Result&, const juce::String& success);
     const PresetInfo* selected() const;
     void take();                                          // loads what is selected
+    void choose (int row);
+    juce::PopupMenu presetMenu (int row);
+    void categoryMenu (Category&, const juce::MouseEvent&);
+    void renamePreset (int row);
+    void deletePreset (int row);
+    void nameCategory (const juce::String& old);           // empty: a new one
+    void deleteCategory (const juce::String&);
+    void writeIn (juce::Rectangle<int> area, const juce::String& text, std::function<juce::Result (const juce::String&)>);
+    void closeBox();
+    Landing landingAt (juce::Point<float>) const;
+    void drag (int row, juce::Point<float>);
+    void drop();
+    void cancelDrag();
+    void timerCallback() override;                          // scrolls while something is held at the edge of the list
+    juce::Rectangle<int> rowBounds (int row) const         { return getLocalArea (&list, list.getRowPosition (row, true)); }
     int getNumRows() override { return (int) shown.size(); }
     void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
-    void listBoxItemClicked (int, const juce::MouseEvent&) override;
-    void listBoxItemDoubleClicked (int, const juce::MouseEvent&) override { close(); }
+    juce::Component* refreshComponentForRow (int, bool, juce::Component*) override;
     void selectedRowsChanged (int) override;
     void returnKeyPressed (int) override { close(); }
     void backgroundClicked (const juce::MouseEvent&) override {}
+    void listWasScrolled() override { closeBox(); }
     bool loading = false;
     motion::Cells lights { *this, [this] (int row) { list.repaintRow (row % 100000); } };           // row: under the mouse, 100000 + row: selected
     int hovered = -1;

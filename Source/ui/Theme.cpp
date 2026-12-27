@@ -299,8 +299,24 @@ void Look::positionComboBoxText (juce::ComboBox& b, juce::Label& l)
     l.setFont (text (10, true));
 }
 
+// The switch of a sound source: a power symbol that is lit or dark, and the name beside it the same.
+void Look::drawPower (juce::Graphics& g, juce::ToggleButton& b, bool over, bool down)
+{
+    const Halo::Scope beyond (b);
+    const float h = (float) b.getHeight(); auto& feel = motion::feel (b); const float on = feel.on (b.getToggleState()), hover = feel.over (over), pressed = feel.down (down);
+    const juce::Rectangle<float> key (1, 1 + std::round (pressed), 20, h - 2); const auto c = key.getCentre();
+    g.setColour (juce::Colours::black); g.fillRect (key); bevel (g, key, false, 1);
+    g.setGradientFill ({ unlit.interpolatedWith (volt, on), 0, key.getY(), juce::Colour (0xff060a18).interpolatedWith (cobalt, on), 0, key.getBottom(), false }); g.fillRect (key.reduced (1));
+    light::bloom (g, c, 13, ice, 0.55f * on + 0.20f * hover);
+    const auto ink_ = juce::Colour (0xff4a5a80).interpolatedWith (juce::Colours::white, juce::jmax (on, 0.5f * hover)); juce::Path ring; ring.addCentredArc (c.x, c.y + 0.5f, 3.6f, 3.6f, 0, 0.75f, juce::MathConstants<float>::twoPi - 0.75f, true);
+    g.setColour (ink_); g.strokePath (ring, juce::PathStrokeType (1.4f)); g.fillRect (std::round (c.x) - 0.7f, c.y - 4.2f, 1.4f, 4.6f);
+    drawText (g, b.getButtonText(), { 26, 0, (float) b.getWidth() - 26, h }, 10, titleOff.interpolatedWith (titleInk, juce::jmax (on, hover * 0.6f)), juce::Justification::centredLeft, true);
+}
+
 void Look::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool over, bool down)
 {
+    if (b.getProperties()["power"]) { drawPower (g, b, over, down); return; }
+    const Halo::Scope beyond (b);
     const float h = (float) b.getHeight();
     auto& feel = motion::feel (b); const float on = feel.on (b.getToggleState()), hover = feel.over (over), pressed = feel.down (down), flash = feel.flash();
     const juce::Rectangle<float> lamp (3, std::floor ((h - 9) * 0.5f) + std::round (pressed), 9, 9);            // the lamp is the button: it goes down a little
@@ -329,12 +345,40 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool over, bo
     if (t == "<" || t == ">") { arrow (g, r.getCentre(), t == "<" ? 3 : 1, c); return; }
     if (b.isEnabled() && c.getPerceivedBrightness() > 0.5f) drawText (g, t, r.translated (1, 1), 10, juce::Colours::black.withAlpha (skinIsPixel() ? 0.8f : 0.35f), juce::Justification::centred, true);
     drawText (g, t, r, 10, c, juce::Justification::centred, true);
+    if (const auto* lamp = b.getProperties().getVarPointer ("lamp"))                                            // 0 off, 1 on, 2 working
+    {
+        const Halo::Scope beyond (b); const juce::Rectangle<float> at ((float) b.getWidth() - 9, 3, 5, 5); const int s = *lamp; g.setColour (juce::Colours::black); g.fillRect (at.expanded (1));
+        g.setColour (s == 0 ? unlit : s == 1 ? ice : juce::Colours::white); g.fillRect (at); if (s > 0) light::bloom (g, at.getCentre(), s == 1 ? 6.0f : 9.0f, ice, s == 1 ? 0.5f : 0.9f);
+    }
 }
 
 void Look::drawPopupMenuBackgroundWithOptions (juce::Graphics& g, int w, int h, const juce::PopupMenu::Options&)
 {
     const juce::Rectangle<float> r (0, 0, (float) w, (float) h);
     skin().menu (g, r);
+}
+juce::Component* Look::getParentComponentForMenuOptions (const juce::PopupMenu::Options& o)
+{
+    if (auto* p = o.getParentComponent()) return p;                                                              // a menu that belongs to another menu
+    for (auto* c = o.getTargetComponent(); c != nullptr; c = c->getParentComponent()) if (c->getProperties()["menuStage"]) return c;
+    return nullptr;
+}
+// A list opens with its present choice over the box, if all of the list has room that way. If not, it opens whole above or
+// below, wherever it fits, rather than being cut short at the edge of the window and having to be scrolled.
+juce::PopupMenu::Options Look::getOptionsForComboBoxPopupMenu (juce::ComboBox& box, juce::Label& label)
+{
+    auto o = LookAndFeel_V4::getOptionsForComboBoxPopupMenu (box, label);
+    const auto* stage = getParentComponentForMenuOptions (o); if (stage == nullptr) return o;
+    int y = getPopupMenuBorderSize(), tallest = 0, chosen = -1;
+    for (juce::PopupMenu::MenuItemIterator i (*box.getRootMenu()); i.next();)
+    {
+        auto& item = i.getItem(); int w = 0, h = 0;
+        if (item.isSectionHeader) getIdealPopupMenuSectionHeaderSizeWithOptions (item.text, -1, w, h, o); else getIdealPopupMenuItemSizeWithOptions (item.text, item.isSeparator, -1, w, h, o);
+        if (item.itemID != 0 && item.itemID == box.getSelectedId()) chosen = y;
+        y += h; tallest = juce::jmax (tallest, y); if (item.shouldBreakAfter) y = getPopupMenuBorderSize();
+    }
+    const int room = stage->getHeight() - 30, top = stage->getLocalPoint (&box, juce::Point<int>()).y - chosen; tallest += getPopupMenuBorderSize();
+    return tallest > room || (chosen >= 0 && top >= 4 && top + tallest <= stage->getHeight() - 8) ? o : o.withItemThatMustBeVisible (0);
 }
 void Look::getIdealPopupMenuItemSize (const juce::String& s, bool separator, int, int& w, int& h)
 {

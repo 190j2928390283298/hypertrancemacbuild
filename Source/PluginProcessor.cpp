@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "IntroSound.h"
+#include "Samples.h"
 #include "ui/PluginEditor.h"
 
 namespace ht
@@ -10,6 +11,11 @@ static juce::String formatValue (const ParamDef& d, float v)
     auto ends = [&id] (const char* s) { return id.endsWith (s); };
     if (ends ("cutoff") || ends ("_freq") || ends ("_lf") || ends ("_mf") || ends ("_hf"))
         return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+    if (id == "smp_size")                                     return juce::String (v, v < 10 ? 1 : 0) + " ms";
+    if (id == "smp_dens")                                     return juce::String (v, v < 10 ? 1 : 0) + " /s";
+    if (id == "smp_speed")                                    return std::abs (v) < 0.005f ? "Frozen" : juce::String (v, 2) + "x";
+    if (id == "smp_grain_pitch")                              return juce::String (v * v * 24, 1) + " st";
+    if (id == "smp_uni_pitch")                                return juce::String (juce::roundToInt (v * v * 100)) + " ct";
     if (id == "core_tune")                                    return (v > 0.005f ? "+" : "") + juce::String (v, 2) + " st";
     if (id == "core_out" || ends ("_out"))                    return (v > 0.05f ? "+" : "") + juce::String (v, 1) + " dB";
     if (ends ("_rate"))                                       return juce::String (v, 2) + " Hz";
@@ -55,23 +61,40 @@ struct Processor::UnitNames
         return q->to01 (x);
     }
 };
-// A list that has grown since version 7. VST3 hosts store automation as a position from 0 to 1, so with more items the
-// same position would now mean another item. The old items therefore keep their old positions and the new ones fill the
-// places between. Audio Unit hosts store the item's number, which stays the same by itself.
+// A list that has grown since it first appeared. VST3 hosts store automation as a position from 0 to 1, so with more
+// items the same position would now mean another item. Here every position that an earlier version could have written
+// still finds its item. `sizes` are the lengths of the list in earlier versions, oldest first. Audio Unit hosts store
+// the item's number, which stays the same by itself.
 struct GrownChoice : juce::AudioParameterChoice
 {
-    GrownChoice (const juce::ParameterID& pid, const juce::String& n, const juce::StringArray& items, int before)
-        : AudioParameterChoice (pid, n, items, 0), last ((float) items.size() - 1), itemAt ((size_t) items.size(), -1), placeOf ((size_t) items.size(), 0)
+    using Places = std::vector<int>;                                                     // item at each step
+    static Places grow (const Places& before, int size)
     {
-        for (int i = 0; i < before; ++i) itemAt[(size_t) juce::roundToInt ((float) i / (float) (before - 1) * last)] = i;
-        int next = before; for (auto& i : itemAt) if (i < 0) i = next++;
+        Places now ((size_t) size, -1); const auto last = (double) size - 1;
+        for (size_t k = 0; k < before.size(); ++k) now[(size_t) juce::roundToInt ((double) k / (double) (before.size() - 1) * last)] = before[k];
+        int next = (int) before.size(); for (auto& i : now) if (i < 0) i = next++;
+        return now;
+    }
+    GrownChoice (const juce::ParameterID& pid, const juce::String& n, const juce::StringArray& items, const std::vector<int>& sizes)
+        : AudioParameterChoice (pid, n, items, 0), last ((float) items.size() - 1), placeOf ((size_t) items.size(), 0)
+    {
+        Places first ((size_t) sizes[0]); for (int i = 0; i < sizes[0]; ++i) first[(size_t) i] = i;
+        history.push_back (first); for (size_t k = 1; k < sizes.size(); ++k) history.push_back (grow (history.back(), sizes[k]));
+        itemAt = grow (history.back(), items.size());
         for (size_t k = 0; k < itemAt.size(); ++k) placeOf[(size_t) itemAt[k]] = (int) k;
-        range = { 0, last, [this] (float, float, float v) { return (float) itemAt[(size_t) juce::jlimit (0, (int) last, juce::roundToInt (v * last))]; },
+        range = { 0, last, [this] (float, float, float v) { return (float) itemFor (v); },
                   [this] (float, float, float v) { return (float) placeOf[(size_t) juce::jlimit (0, (int) last, juce::roundToInt (v))] / last; },
                   [] (float a, float b, float v) { return juce::jlimit (a, b, std::round (v)); } };
     }
+    int itemFor (float v) const
+    {
+        const int now = juce::jlimit (0, (int) last, juce::roundToInt (v * last));
+        if (std::abs (v - (float) now / last) > 1.0e-5f)                                 // not one of today's positions: was it one of an earlier version's?
+            for (const auto& old : history) { const auto top = (float) old.size() - 1; const int k = juce::jlimit (0, (int) old.size() - 1, juce::roundToInt (v * top)); if (std::abs (v - (float) k / top) < 1.0e-5f) return old[(size_t) k]; }
+        return itemAt[(size_t) now];
+    }
     const juce::NormalisableRange<float>& getNormalisableRange() const override { return range; }
-    float last; std::vector<int> itemAt, placeOf; juce::NormalisableRange<float> range;
+    float last; std::vector<Places> history; Places itemAt, placeOf; juce::NormalisableRange<float> range;
 };
 struct UnitParam : juce::AudioParameterFloat
 {
@@ -106,10 +129,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout (std
         {
             case ParamDef::Bool:   layout.add (std::make_unique<juce::AudioParameterBool> (pid, d.name, d.def > 0.5f)); break;
             case ParamDef::Choice:
-                if (const int before = d.id == "fx_dist_type" ? 4 : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? 32 : 0; before > 0 && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
+                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
                 { layout.add (std::make_unique<GrownChoice> (pid, d.name, d.items, before)); break; }
                 layout.add (std::make_unique<juce::AudioParameterChoice> (pid, d.name, d.items, (int) d.def)); break;
-            case ParamDef::Int:    layout.add (std::make_unique<juce::AudioParameterInt> (pid, d.name, (int) d.min, (int) d.max, (int) d.def)); break;
+            case ParamDef::Int:    layout.add (std::make_unique<juce::AudioParameterInt> (pid, d.name, (int) d.min, (int) d.max, (int) d.def,
+                                       d.id == "bend_down" ? juce::AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return v < 0 ? juce::String ("Same as up") : juce::String (v); }).withValueFromStringFunction ([] (const juce::String& t) { return t.startsWithIgnoreCase ("s") ? -1 : juce::jlimit (0, 24, t.retainCharacters ("0123456789").getIntValue()); }) : juce::AudioParameterIntAttributes())); break;
             case ParamDef::Float:
             {
                 juce::NormalisableRange<float> range (d.min, d.max);
@@ -148,7 +172,7 @@ Processor::Processor()
     {
         field = d.def;
         const bool general = d.id.startsWith ("fx_") && d.id[4] == '_';                       // these glide in the rack, which knows which of them are switches
-        binds.push_back ({ apvts.getRawParameterValue (d.id), &field, d.type == ParamDef::Float && ! general });
+        binds.push_back ({ apvts.getRawParameterValue (d.id), &field, d.type == ParamDef::Float && ! general, d.id.startsWith ("smp_") });
     });
     for (int i = 0; i < kNumMatrix; ++i)
     {
@@ -157,6 +181,7 @@ Processor::Processor()
     }
     for (auto& c : ccMap) c = -1;
     for (auto& s : scope) s = 0;
+    for (int i = 0; i < 3; ++i) setShape (i, {});
     for (size_t i = 0; i < order.size(); ++i) order[i] = kDefaultFxOrder[i];
     sequenced.ensureSize (8192);
 
@@ -168,7 +193,7 @@ Processor::Processor()
     }
     if (const auto start = defaultPatchFile(); start.existsAsFile())
         if (auto xml = juce::parseXML (start)) loadTree (juce::ValueTree::fromXml (*xml), Kind::Patch);
-    markClean();
+    markClean(); markSequenceClean ({}, SequenceFrom::nowhere);
 
     refreshUnits();
     refreshTables();
@@ -279,7 +304,12 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
 
     {
         const juce::SpinLock::ScopedTryLockType lock (tableLock);
-        if (lock.isLocked()) for (int i = 0; i < 2; ++i) playing[i] = pending[i];
+        if (lock.isLocked())
+        {
+            for (int i = 0; i < 2; ++i) playing[i] = pending[i];
+            for (size_t i = 0; i < 3; ++i) if (shapesPlaying[i] != shapesPending[i]) { shapesPlaying[i] = shapesPending[i]; engine.drawn[i] = shapesPlaying[i]->data(); }
+            if (samplesPlaying != samplesPending) { samplesPlaying = samplesPending; engine.samples = samplesPlaying; }
+        }
     }
 
     double bpm = 140, ppq = freePpq;
@@ -303,11 +333,12 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     if (&in != &midi) midi.swapWith (received);
     keyboard.processNextMidiBuffer (midi, 0, total, true);
     handleLearn (midi);
-    for (auto& b : binds) if (! b.smooth) *b.target = b.source->load (std::memory_order_relaxed);
+    for (auto& b : binds) if (! b.smooth || (snap && b.early)) *b.target = b.source->load (std::memory_order_relaxed);
     if (soundChanged.exchange (false)) { dipHold = (int) (0.009 * getSampleRate()); engine.fitVoices (smoothed); }
     sequenced.clear();
     sequencer.process (midi, sequenced, total, bpm, ppq, transport, smoothed, pattern);
     midi.clear();
+    playAudition (total);
 
     auto* l = buffer.getWritePointer (0);
     auto* r = buffer.getWritePointer (1);
@@ -337,6 +368,49 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     scopePos.store (w, std::memory_order_release);
     peak.store (juce::jmax (top, peak.load() * 0.9f), std::memory_order_relaxed);
 }
+
+// Notes of the pattern that are clicked. They go straight to the voices, so the sequencer never hears of them. A click
+// shorter than a block still sounds: a note lasts at least a tenth of a second, and never more than eight.
+void Processor::playAudition (int numSamples)
+{
+    const int wanted = auditionWanted.load (std::memory_order_acquire); const double rate = getSampleRate();
+    if (wanted != auditionSeen)
+    {
+        auditionSeen = wanted; auditionAge = 0; auditionOn = true;
+        engine.audition ((wanted >> 7) & 127, (float) (wanted & 127) / 127.0f, smoothed);
+    }
+    else if (auditionOn)
+    {
+        auditionAge += numSamples;
+        if ((auditionEnded.load (std::memory_order_acquire) == wanted && auditionAge > 0.1 * rate) || auditionAge > 8 * rate) { engine.endAudition(); auditionOn = false; }
+    }
+}
+void Processor::audition (int note, float vel)
+{
+    auditionSerial = (auditionSerial + 1) & 0xffff;
+    auditionWanted.store ((auditionSerial << 14) | (juce::jlimit (0, 127, note) << 7) | juce::jlimit (1, 127, juce::roundToInt (vel * 127)), std::memory_order_release);
+}
+void Processor::endAudition() { auditionEnded.store (auditionWanted.load(), std::memory_order_release); }
+
+// ---------------------------------------------- The sequence and its preset
+std::vector<float> Processor::sequenceSettings() const
+{
+    std::vector<float> v; for (auto* p : getParameters()) if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); q != nullptr && inScope (Kind::Seq, q->paramID) && q->paramID != "seq_mode") v.push_back (q->getValue());
+    v.push_back (value ("seq_mode") > 1.5f ? 1.0f : 0.0f); return v;                    // switching it on or off does not change the pattern; sequencer or arpeggiator does
+}
+void Processor::markSequenceClean (const juce::String& name, SequenceFrom from)
+{
+    sequence.name = name; sequence.from = from; sequence.clean = pattern.values(); sequence.cleanSettings = sequenceSettings();
+}
+bool Processor::sequenceEmpty() const { for (int s = 0; s < kMaxSteps; ++s) if (pattern.get (laneOn, s) > 0.5f) return false; return true; }
+bool Processor::sequenceModified() const
+{
+    if (pattern.values() != sequence.clean) return true;
+    const auto now = sequenceSettings(); if (now.size() != sequence.cleanSettings.size()) return true;
+    for (size_t i = 0; i < now.size(); ++i) if (std::abs (now[i] - sequence.cleanSettings[i]) > 1.0e-5f) return true;
+    return false;
+}
+void Processor::clearSequence() { loadTree (juce::ValueTree ("HypertranceSynth"), Kind::Seq); markSequenceClean ({}, SequenceFrom::nowhere); }
 
 // Channel, velocity and pedal preferences, for what comes in from outside. With the defaults nothing is touched.
 const juce::MidiBuffer& Processor::filterMidi (const juce::MidiBuffer& in)
@@ -423,6 +497,7 @@ Patch Processor::currentPatch() const
 
 bool Processor::inScope (Kind kind, const juce::String& id, const juce::String& unit)
 {
+    if (kind == Kind::Shape) return false;                        // carries no parameters
     const bool fxParam = id.startsWith ("fx_"), seqParam = id.startsWith ("seq_");
     const auto prefix = unit.upToFirstOccurrenceOf ("@", false, false);
     switch (kind)
@@ -430,9 +505,11 @@ bool Processor::inScope (Kind kind, const juce::String& id, const juce::String& 
         case Kind::Session:     return true;
         case Kind::Patch:       return ! seqParam && id != "quality";     // the sequence is its own thing; quality is a CPU choice
         case Kind::FxChainKind: return fxParam;
-        case Kind::Seq:         return seqParam;
+        case Kind::Seq:         return seqParam && id != "seq_retrig";      // how it answers to the keys is a way of playing, not part of a pattern
         case Kind::FxUnit:      return id.startsWith (prefix) && ! id.endsWith ("_on");
         case Kind::Core:        return id.startsWith ("core_") && id != "core_on";
+        case Kind::Sampler:     return id.startsWith ("smp_") && id != "smp_on";
+        case Kind::Shape:       return false;
         case Kind::Osc:         return id.startsWith ("o1_") || id.startsWith ("o2_") || id.startsWith ("sub_") || id.startsWith ("noise_")
                                     || id == "sync" || id == "fm" || id == "ring" || id == "analog";
     }
@@ -455,8 +532,9 @@ int Processor::fxIn (int u) const { const int t = (int) unitType[(size_t) u]->lo
 juce::String Processor::fxOnId (int u) const { return fxIn (u) == u ? juce::String (fxType (u).prefix) + "on" : "fx_" + unitName (u).toLowerCase() + "_on"; }
 juce::String Processor::fxId (int u, int c) const { const int id = fxIn (u); return id == u ? juce::String (fxType (u).prefix) + fxType (u).controls[(size_t) c].id : "fx_" + unitName (u).toLowerCase() + "_c" + juce::String (c + 1); }
 juce::String Processor::fxPresetUnit (int u) const { const int id = fxIn (u); return juce::String (fxType (id).prefix) + (id == u ? juce::String() : "@" + juce::String (u)); }
-float Processor::fxValue (int u, int c) const { const int id = fxIn (u); const float v = value (fxId (u, c)); return id == u ? v : fxType (id).controls[(size_t) c].toReal (v); }
-void Processor::setFxValue (int u, int c, float real) { const int id = fxIn (u); setValue (fxId (u, c), id == u ? real : fxType (id).controls[(size_t) c].to01 (real)); }
+// A window may still ask for a control of the effect that was in the unit a moment ago. That gets 0, not another effect's memory
+float Processor::fxValue (int u, int c) const { const int id = fxIn (u); if (c < 0 || c >= (int) fxType (id).controls.size()) return 0; const float v = value (fxId (u, c)); return id == u ? v : fxType (id).controls[(size_t) c].toReal (v); }
+void Processor::setFxValue (int u, int c, float real) { const int id = fxIn (u); if (c < 0 || c >= (int) fxType (id).controls.size()) return; setValue (fxId (u, c), id == u ? real : fxType (id).controls[(size_t) c].to01 (real)); }
 
 void Processor::setFx (int u, int next)
 {
@@ -540,13 +618,34 @@ void Processor::markClean()
     clean.clear();
     for (auto* p : getParameters()) if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); inScope (Kind::Patch, q->paramID)) clean.push_back (q->getValue());
     for (int i : getFxOrder()) clean.push_back ((float) i);
+    cleanShapes = shapes; cleanSamples = samples;
 }
 bool Processor::modified() const
 {
     size_t i = 0; auto differs = [&] (float v) { return i >= clean.size() || std::abs (clean[i++] - v) > 1.0e-5f; };
     for (auto* p : getParameters()) if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); inScope (Kind::Patch, q->paramID) && differs (q->getValue())) return true;
     for (int k : getFxOrder()) if (differs ((float) k)) return true;
-    return false;
+    for (int l = 0; l < 3; ++l) if ((int) value ("l" + juce::String (l + 1) + "_shape") == kDrawnShape && ! (shapes[(size_t) l] == cleanShapes[(size_t) l])) return true;
+    return samples != cleanSamples;
+}
+
+// ------------------------------------------------------ LFO shapes, samples
+void Processor::setShape (int lfo, LfoShape s)
+{
+    const auto i = (size_t) juce::jlimit (0, 2, lfo); s.tidy(); if (shapeTables[i] != nullptr && s == shapes[i]) return;
+    shapes[i] = std::move (s); auto t = shapes[i].table(); shapeTables[i] = t; shapePool.push_back (t);
+    const juce::SpinLock::ScopedLockType lock (tableLock); shapesPending[i] = t;
+}
+void Processor::setSampleSet (SampleSet::Ptr s)
+{
+    if (s == samples) return;
+    samples = s; if (s != nullptr) samplePool.push_back (s);
+    { const juce::SpinLock::ScopedLockType lock (tableLock); std::swap (samplesPending, s); }        // what it replaces is let go outside the lock
+}
+double Processor::getTailLengthSeconds() const
+{
+    double longest = 6; if (const auto s = samplesPending; s != nullptr && value ("smp_on") > 0.5f) for (const auto& z : s->zones) if (z.sample != nullptr) longest = juce::jmax (longest, z.sample->frames / z.sample->rate + 1);
+    return juce::jmin (120.0, longest);
 }
 
 // -------------------------------------------------------------- Wavetables
@@ -589,6 +688,8 @@ void Processor::timerCallback()
     refreshUnits();
     fx.clean();
     tablePool.erase (std::remove_if (tablePool.begin(), tablePool.end(), [] (auto& t) { return t.use_count() == 1; }), tablePool.end());
+    shapePool.erase (std::remove_if (shapePool.begin(), shapePool.end(), [] (auto& t) { return t.use_count() == 1; }), shapePool.end());
+    samplePool.erase (std::remove_if (samplePool.begin(), samplePool.end(), [] (auto& t) { return t.use_count() == 1; }), samplePool.end());
 }
 
 // ------------------------------------------------------------------- State
@@ -603,6 +704,8 @@ juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
         tree.appendChild (params, nullptr); return tree;
     }
     tree.setProperty ("version", 1, nullptr);
+    auto shapeTree = [this] (int i) { juce::ValueTree t ("LfoShape"); t.setProperty ("lfo", i, nullptr); t.setProperty ("name", shapes[(size_t) i].name, nullptr); t.setProperty ("points", shapes[(size_t) i].toString(), nullptr); return t; };
+    if (kind == Kind::Shape) { tree.appendChild (shapeTree (juce::jlimit (0, 2, unit.getIntValue() - 1)), nullptr); return tree; }
 
     juce::ValueTree params ("Params");
     for (auto* p : getParameters())
@@ -644,9 +747,17 @@ juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
                 t.setProperty ("data", juce::Base64::toBase64 (raw.getData(), raw.getDataSize()), nullptr);
                 tree.appendChild (t, nullptr);
             }
+    if (all) for (int i = 0; i < 3; ++i) if ((int) value ("l" + juce::String (i + 1) + "_shape") == kDrawnShape || (kind == Kind::Session && ! (shapes[(size_t) i] == LfoShape()))) tree.appendChild (shapeTree (i), nullptr);
+    if ((all || kind == Kind::Sampler) && samples != nullptr && (kind != Kind::Patch || value ("smp_on") > 0.5f))
+    {
+        const int rule = prefs->embed.load(); int linked = 0;                    // 0: up to 24 MB, 1: always, 2: never while the files are there
+        tree.appendChild (samples::toTree (*samples, rule == 1 ? std::numeric_limits<juce::int64>::max() : rule == 2 ? 0 : 24LL * 1024 * 1024, &linked), nullptr);
+        if (kind == Kind::Session) linkedInProject.store (linked);
+    }
     if (kind == Kind::Session)
     {
         tree.setProperty ("preset", presetName, nullptr);
+        tree.setProperty ("sequence", sequence.name, nullptr); tree.setProperty ("sequenceFrom", (int) sequence.from, nullptr); tree.setProperty ("sequenceEdited", sequenceModified(), nullptr); tree.setProperty ("sequenceOwned", sequence.owned, nullptr);
         juce::ValueTree t ("MidiMap");
         for (int cc = 0; cc < 128; ++cc)
             if (const int index = ccMap[(size_t) cc].load(); index >= 0)
@@ -676,8 +787,19 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
         for (int c = 0; c < (int) t.controls.size(); ++c) { const auto* v = params.getPropertyPointer (juce::String (t.prefix) + t.controls[(size_t) c].id); setFxValue (u, c, v != nullptr ? (float) *v : t.controls[(size_t) c].def); }
         return;
     }
+    if (kind == Kind::Shape)
+    {
+        const int i = juce::jlimit (0, 2, unit.getIntValue() - 1); const auto t = tree.getChildWithName ("LfoShape"); if (! t.isValid()) return;
+        setShape (i, LfoShape::fromString (t["points"].toString(), t["name"].toString())); setValue ("l" + juce::String (i + 1) + "_shape", (float) kDrawnShape); return;
+    }
     const bool all = kind == Kind::Session || kind == Kind::Patch;
     if (all) soundChanged = true;
+    if (all)
+    {
+        std::array<LfoShape, 3> next; for (const auto& t : tree) if (t.hasType ("LfoShape")) next[(size_t) juce::jlimit (0, 2, (int) t["lfo"])] = LfoShape::fromString (t["points"].toString(), t["name"].toString());
+        for (int i = 0; i < 3; ++i) setShape (i, next[(size_t) i]);
+    }
+    if (all || kind == Kind::Sampler) { const auto t = tree.getChildWithName ("Samples"); if (t.isValid() || kind != Kind::Sampler || tree.getNumChildren() == 0) setSampleSet (t.isValid() ? samples::fromTree (t) : nullptr); }
 
     if (all || kind == Kind::Osc)
         for (const auto& t : tree)
@@ -687,25 +809,25 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
                 if (! juce::Base64::convertFromBase64 (packed, t["data"].toString())) continue;
                 juce::MemoryInputStream in (packed.getData(), packed.getDataSize(), false);
                 juce::GZIPDecompressorInputStream unzip (in);
-                std::vector<float> samples;
+                std::vector<float> wave;
                 constexpr size_t limit = (size_t) Wavetable::kMaxFrames * Wavetable::N;
                 char pair[2];
-                while (samples.size() < limit && unzip.read (pair, 2) == 2)
-                    samples.push_back ((float) (short) juce::ByteOrder::littleEndianShort (pair) / 32767.0f);
-                if (samples.size() >= (size_t) Wavetable::N)
+                while (wave.size() < limit && unzip.read (pair, 2) == 2)
+                    wave.push_back ((float) (short) juce::ByteOrder::littleEndianShort (pair) / 32767.0f);
+                if (wave.size() >= (size_t) Wavetable::N)
                 {
                     const int osc = juce::jlimit (0, 1, (int) t["osc"]);
-                    user[osc] = Wavetable::create (std::move (samples));
+                    user[osc] = Wavetable::create (std::move (wave));
                     userName[osc] = t["name"].toString();
                 }
             }
 
     for (auto* p : getParameters())
         if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p))
-            if (inScope (kind, q->paramID, unit))
+            if (inScope (kind, q->paramID, unit) && ! (kind == Kind::Patch && prefs->bendLock.load() != 0 && (q->paramID == "bend" || q->paramID == "bend_down")))
             {
                 const auto* v = params.getPropertyPointer (q->paramID);
-                const float target = v != nullptr ? q->convertTo0to1 ((float) *v) : q->getDefaultValue();
+                const float target = v != nullptr ? q->convertTo0to1 ((float) *v) : q->paramID == "seq_retrig" ? 0.0f : q->getDefaultValue();      // projects from before version 10 go on as they were made
                 if (! juce::approximatelyEqual (target, q->getValue())) q->setValueNotifyingHost (target);
             }
 
@@ -732,6 +854,8 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
     if (kind == Kind::Session)
     {
         presetName = tree.getProperty ("preset", "Init").toString();
+        const bool known = tree.hasProperty ("sequenceFrom"); markSequenceClean (tree["sequence"].toString(), known ? (SequenceFrom) juce::jlimit (0, 2, (int) tree["sequenceFrom"]) : SequenceFrom::nowhere);
+        sequence.owned = tree["sequenceOwned"]; if (known ? (bool) tree["sequenceEdited"] : ! sequenceEmpty()) sequence.cleanSettings.clear();        // counts as edited
         for (auto& c : ccMap) c = -1;
         const auto t = tree.getChildWithName ("MidiMap");
         for (int i = 0; i < t.getNumProperties(); ++i)
@@ -772,7 +896,7 @@ void Processor::setStateInformation (const void* data, int size)
 
 void Processor::initialise (Kind kind, const juce::String& unit)
 {
-    beginEdit (kind != Kind::Seq);
+    beginEdit (kind != Kind::Seq && ! (kind == Kind::Patch && sequence.owned));
     juce::ValueTree blank ("HypertranceSynth");
     if (kind == Kind::Seq)                                       // an empty grid is silent, so start with straight steps
     {
@@ -786,7 +910,8 @@ void Processor::initialise (Kind kind, const juce::String& unit)
     if (const auto start = defaultPatchFile(); kind == Kind::Patch && start.existsAsFile())
         if (auto xml = juce::parseXML (start)) blank = juce::ValueTree::fromXml (*xml);
     loadTree (blank, kind, unit);
-    if (kind == Kind::Patch) presetName = "Init";
+    if (kind == Kind::Patch) { presetName = "Init"; if (sequence.owned) clearSequence(); sequence.owned = false; }
+    if (kind == Kind::Seq) { markSequenceClean ({}, SequenceFrom::nowhere); }
 }
 
 // Random values are drawn from musically useful ranges rather than the full span.
@@ -853,9 +978,9 @@ void Processor::randomise (Kind kind)
             set (k + "dst", (float) d);
             set (k + "amt", d == dPitch ? 0.06f : between (-0.4f, 0.4f));
             set ("l" + juce::String (i) + "_rate", 0.1f * std::pow (70.0f, r.nextFloat()));
-            set ("l" + juce::String (i) + "_shape", (float) r.nextInt (7));
+            set ("l" + juce::String (i) + "_shape", (float) r.nextInt (kDrawnShape)); set ("l" + juce::String (i) + "_phase", 0); set ("l" + juce::String (i) + "_mode", 0);
         }
-        set ("volume", -9);
+        set ("volume", -9); set ("smp_on", 0);
         for (int u = 0; u < kNumFx; ++u) set ("fx_" + unitName (u).toLowerCase() + "_type", (float) (u + 1));       // each unit back to its own effect
         for (auto* s : { "dist", "cho", "pha", "fla" }) set ("fx_" + juce::String (s) + "_on", chance (0.3f));
         set ("fx_dist_type", (float) r.nextInt (kNumDist)); set ("fx_dist_drive", between (0.1f, 0.5f));
@@ -868,7 +993,7 @@ void Processor::randomise (Kind kind)
         set ("fx_dly_on", chance (0.6f));
         set ("fx_rev_on", chance (0.8f));
         set ("fx_rev_mix", between (0.1f, 0.35f));
-        presetName = "Random";
+        presetName = "Random"; sequence.owned = false;
     }
     if (kind == Kind::Seq)
     {
@@ -931,6 +1056,8 @@ Snapshot Processor::capture (bool soundOnly) const
     s.order = getFxOrder();
     for (int i = 0; i < 2; ++i) { s.user[i] = user[i]; s.userName[i] = userName[i]; }
     s.presetName = presetName;
+    for (size_t i = 0; i < 3; ++i) s.shapes[i] = shapes[i];
+    s.samples = samples; s.sequence = sequence;
     return s;
 }
 
@@ -941,15 +1068,17 @@ void Processor::restore (const Snapshot& s)
     auto keep = [&s] (juce::AudioProcessorParameter* p)
     {
         auto* q = dynamic_cast<juce::AudioProcessorParameterWithID*> (p);
-        return s.soundOnly && q != nullptr && inScope (Kind::Seq, q->paramID);
+        return s.soundOnly && q != nullptr && q->paramID.startsWith ("seq_");
     };
     for (int i = 0; i < getParameters().size(); ++i)
         if (auto* p = getParameters()[i]; ! keep (p) && ! juce::approximatelyEqual (p->getValue(), s.params[(size_t) i]))
             p->setValueNotifyingHost (s.params[(size_t) i]);
-    if (! s.soundOnly) pattern.assign (s.pattern);
+    if (! s.soundOnly) { pattern.assign (s.pattern); sequence = s.sequence; } else sequence.owned = s.sequence.owned;
     setFxOrder (s.order);
     for (int i = 0; i < 2; ++i) { user[i] = s.user[i]; userName[i] = s.userName[i]; }
     presetName = s.presetName;
+    for (int i = 0; i < 3; ++i) setShape (i, s.shapes[i]);
+    setSampleSet (s.samples);
     refreshTables();
     refreshUnits();
     restoring = false;

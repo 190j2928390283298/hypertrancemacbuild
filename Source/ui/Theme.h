@@ -3,6 +3,7 @@
 //  Tokens   Colours are named for their job: panel text (ink, label, dim), text in wells (wellInk,
 //           wellLabel) and display text (hot, ice, read, faint).
 //  Accents  volt and cobalt mean "on" or "value", ice means "live data", violet means "modulated".
+//           Each LFO and envelope has its own colour (Skin::cable): on its window, its cables and the knobs it moves.
 //           hot is the strongest mark on a display. onAccent is text on a cobalt or volt fill.
 //  Type     Sizes are 10, 20 or 30. All three are the Hyper Pixel bitmap face.
 //  Depth    Light comes from the top left. raised = plate or button, sunken = display or slot.
@@ -83,13 +84,17 @@ public:
     void drawComboBox (juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
     juce::Font getComboBoxFont (juce::ComboBox&) override { return text (10, true); }
     void positionComboBoxText (juce::ComboBox&, juce::Label&) override;
+    void drawComboBoxTextWhenNothingSelected (juce::Graphics& g, juce::ComboBox& b, juce::Label&) override { drawText (g, b.getTextWhenNothingSelected(), { 5, 0, (float) b.getWidth() - 20, (float) b.getHeight() }, 10, faint, juce::Justification::centredLeft, true); }
     void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool, bool) override;
+    void drawPower (juce::Graphics&, juce::ToggleButton&, bool over, bool down);              // for a toggle with the property "power"
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
     juce::Font getTextButtonFont (juce::TextButton&, int) override { return text (10, true); }
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool, bool) override;
     void drawPopupMenuBackgroundWithOptions (juce::Graphics&, int, int, const juce::PopupMenu::Options&) override;
     void drawPopupMenuItemWithOptions (juce::Graphics&, const juce::Rectangle<int>&, bool, const juce::PopupMenu::Item&, const juce::PopupMenu::Options&) override;
     void preparePopupMenuWindow (juce::Component& w) override { menus.opened (w); }
+    juce::PopupMenu::Options getOptionsForComboBoxPopupMenu (juce::ComboBox&, juce::Label&) override;
+    juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;       // menus open inside the window they belong to
     void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
     void getIdealPopupMenuItemSize (const juce::String&, bool, int, int&, int&) override;
     int getPopupMenuBorderSize() override { return 3; }

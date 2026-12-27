@@ -8,6 +8,7 @@
 #include "MatrixPage.h"
 #include "OscPage.h"
 #include "Overlays.h"
+#include "Patcher.h"
 #include "SeqPage.h"
 #include "Settings.h"
 #include "Skin.h"
@@ -87,10 +88,11 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void setTab (int);
+    void setOptions (bool isOpen) { options.setToggleState (isOpen, juce::dontSendNotification); }
 private:
     Ui& ui;
     theme::Backdrop backdrop;
-    std::function<void()> replay;
+    std::function<void()> replay; int seqLamp = -1;
     Action osc, core, fx, seq, matrix, previous, next, preset, save, undo, redo, random, init, options;
     Analyser analyser;
     int cpu = 0, voices = 0; float meter = 0;
@@ -130,6 +132,9 @@ public:
     void playIntro();
     void openBrowser (Kind, const juce::String& unit = {});
     void openTableEditor (int osc);
+    void openLfoEditor (int lfo);
+    void openSampleEditor();
+    juce::Component* panel() { return overlay.get(); }    // the one that is open, or null
     void closeOverlay();
     void setTyping (bool);                                // play notes from the computer keyboard? Off in a host until it is asked for
     void mouseDown (const juce::MouseEvent&) override;    // hears every click in the window
@@ -139,8 +144,10 @@ public:
     void focusLost (FocusChangeType) override                   { focusMoved(); }
     void focusOfChildComponentChanged (FocusChangeType) override { focusMoved(); }
     MatrixPage& matrix() { return matrixPage; }
+    Patcher& patching() { return patcher; }
     CorePage& core() { return corePage; }
-    void openSettings();                                  // or brings them to the front
+    void openSettings();
+    void toggleSettings();                                // what the Options button does
     void closeSettings();
     SettingsWindow* settings() { return options.get(); }
     int bottom() const { return proc.prefs->showFooter.load() != 0 ? kHeight : kHeight - kFooter; }        // height of the layout, with or without the keyboard
@@ -156,6 +163,7 @@ private:
     FxPage fxPage;
     SeqPage seqPage;
     MatrixPage matrixPage;
+    Patcher patcher { ui, [this] (int t) { showTab (t); } };
     std::unique_ptr<juce::Component> overlay;
     std::unique_ptr<motion::Curtain> curtain;            // an overlay being unrolled
     std::unique_ptr<motion::Collapse> collapse;          // and one that has just closed

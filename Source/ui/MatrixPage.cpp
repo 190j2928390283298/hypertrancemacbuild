@@ -17,14 +17,17 @@ namespace
     constexpr int kOutputs[18] = { 1, 2, 3, 4, 5, 6, 7, 8, 17, 9, 10, 11, 12, 13, 14, 15, 16, 18 };
     // Four columns of inputs, grouped by the part of the synth they feed.
     constexpr int kInputs[4][8] = { { dPitch1, dPos1, dLvl1, dPan1, dDetune1, dFm, dRing, dSub }, { dPitch2, dPos2, dLvl2, dPan2, dDetune2, dNoise, dPitch, dDetune },
-                                    { dCut1, dRes1, dDrive1, dCut2, dRes2, dCut12, dAmp, dPan }, { dLfo1, dLfo2, dDist, dFxCut, dDelayMix, dRevMix, dWidth, 0 } };
-    // Then three narrow ones: the main control and the mix of each effects unit, and Engine Core.
-    constexpr const char* kInputHeads[7] = { "Oscillator 1", "Oscillator 2", "Filter and amp", "LFO and effects", "FX main", "FX mix", "Core" };
-    constexpr float kColumnX[7] = { 632, 736, 840, 944, 1048, 1104, 1158 };
+                                    { dCut1, dRes1, dDrive1, dCut2, dRes2, dCut12, dAmp, dPan }, { dLfo1, dLfo2, dLfo3, dDist, dFxCut, dDelayMix, dRevMix, dWidth } };
+    // Then four narrow ones: the main control and the mix of each effects unit, Engine Core, and the sampler.
+    constexpr const char* kInputHeads[8] = { "Oscillator 1", "Oscillator 2", "Filter, amp", "LFO, effects", "FX main", "FX mix", "Core", "Sampler" };
+    constexpr float kColumnX[8] = { 630, 718, 806, 894, 982, 1030, 1075, 1153 };
+    constexpr bool narrow (int d) { return d >= dFxMain && d < dCoreX; }
     juce::String shortName (int d)
     {
-        if (d >= dCoreX) return juce::StringArray { "X", "Y", "Amount", "Tune" }[d - dCoreX];
-        return d >= dFxMain ? juce::String::charToString ((juce::juce_wchar) ('A' + (d - dFxMain) % 10)) : choices::dests()[d];
+        if (d >= dSmpLevel) return juce::StringArray { "Level", "Pan", "Pitch", "Pos", "Size", "Density", "Spray", "Random", "Detune", "Spread", "Scan" }[d - dSmpLevel];
+        if (d >= dCoreX && d < dLfo3) return juce::StringArray { "X", "Y", "Amount", "Tune" }[d - dCoreX];
+        switch (d) { case dLfo3: return "LFO 3"; case dLfo1: return "LFO 1"; case dLfo2: return "LFO 2"; case dDist: return "Dist"; case dFxCut: return "Cutoff"; case dDelayMix: return "Delay"; case dRevMix: return "Reverb"; case dCut12: return "Cut 1+2"; case dDetune: return "Detune"; case dPitch: return "Pitch"; case dSub: return "Sub"; default: break; }
+        return narrow (d) ? juce::String::charToString ((juce::juce_wchar) ('A' + (d - dFxMain) % 10)) : choices::dests()[d];
     }
 
     float smoothTowards (float now, float target) { return std::abs (target - now) < 0.004f ? target : now + (target - now) * 0.5f; }
@@ -39,8 +42,9 @@ Point PatchBay::outputJack (int source)
 }
 Point PatchBay::inputJack (int dest)
 {
-    if (dest >= dCoreX)  return { kColumnX[6] + 18, 59 + (float) (dest - dCoreX) * 46 };
-    if (dest >= dFxMain) return { kColumnX[4 + (dest - dFxMain) / 10] + 18, 57 + (float) ((dest - dFxMain) % 10) * 37 };
+    if (dest >= dSmpLevel) return { kColumnX[7] + 18, 57 + (float) (dest - dSmpLevel) * 33.5f };
+    if (dest >= dCoreX && dest < dLfo3)  return { kColumnX[6] + 18, 59 + (float) (dest - dCoreX) * 46 };
+    if (narrow (dest)) return { kColumnX[4 + (dest - dFxMain) / 10] + 18, 57 + (float) ((dest - dFxMain) % 10) * 37 };
     for (int c = 0; c < 4; ++c) for (int r = 0; r < 8; ++r) if (kInputs[c][r] == dest && dest > 0) return { kColumnX[c] + 18, 59 + (float) r * 46 };
     return {};
 }
@@ -403,7 +407,7 @@ void PatchBay::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
     {
         const int c = pressed.valid() ? topCableAt (pressed) : cableAt (mouse, t);
-        if (c >= 0) { selection.set (c); showMenu (c); }
+        if (c >= 0) { selection.set (c); ContextMenu::rightClick (*this, e, menu (c), 1 + c, e.getPosition()); }
         return;
     }
     if (pressed.valid()) { mode = Mode::armed; return; }
@@ -447,9 +451,9 @@ void PatchBay::mouseDrag (const juce::MouseEvent& e)
     }
     if (mode == Mode::plugging)
     {
-        const Jack near = jackAt (mouse, 28);
+        const Jack closest = jackAt (mouse, 28);
         const Jack was = snap;
-        snap = accepts (near) ? near : Jack();
+        snap = accepts (closest) ? closest : Jack();
         if (! (snap == was)) repaint();
         const auto r = routing::get (ui.proc, grabbed);
         const auto anchor = grabbed >= 0 ? (movingOutput ? inputJack (r.dst) : outputJack (r.src)) : (pressed.output ? outputJack (pressed.index) : inputJack (pressed.index));
@@ -538,7 +542,7 @@ juce::String PatchBay::getTooltip()
     return {};
 }
 
-void PatchBay::showMenu (int slot)
+juce::PopupMenu PatchBay::menu (int slot)
 {
     const auto r = routing::get (ui.proc, slot);
     juce::PopupMenu m, via;
@@ -550,8 +554,7 @@ void PatchBay::showMenu (int slot)
     m.addSubMenu ("Scale with (via)", via);
     m.addSeparator();
     m.addItem ("Unplug", [this, slot] { routing::disconnect (ui.proc, slot); });
-    m.setLookAndFeel (&getLookAndFeel());
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (juce::Rectangle<int> (1, 1).withPosition (localPointToGlobal (mouse.toInt()))));
+    return m;
 }
 
 void PatchBay::selectionChanged()
@@ -604,10 +607,10 @@ void PatchBay::paintBackground (juce::Graphics& g)
         g.setColour (cableColour (s)); g.fillRect (c.x - 30, c.y - 4, 3.0f, 8.0f);                 // cable family
         if (i % 3 == 0 && i > 0) { g.setColour (shade); g.fillRect (kSources.getX() + 8, c.y - 32, 212.0f, 1.0f); g.setColour (steel.withAlpha (0.4f)); g.fillRect (kSources.getX() + 8, c.y - 31, 212.0f, 1.0f); }
     }
-    for (int c = 0; c < 7; ++c)
+    for (int c = 0; c < 8; ++c)
     {
         const float x = kColumnX[c];
-        drawText (g, kInputHeads[c], { x, 24, c < 4 ? 100.0f : c < 6 ? 53.0f : 70.0f, 12 }, 10, wellInk, juce::Justification::centredLeft, true);
+        drawText (g, kInputHeads[c], { x, 24, c < 4 ? 88.0f : 72.0f, 12 }, 10, wellInk, juce::Justification::centredLeft, true);
         if (c > 0) { g.setColour (shade); g.fillRect (x - 3, 23.0f, 1.0f, 386.0f); g.setColour (steel.withAlpha (0.4f)); g.fillRect (x - 2, 23.0f, 1.0f, 386.0f); }
     }
     for (int d = 1; d < kNumDests; ++d) drawArt (g, Art::jack, juce::Rectangle<float> (kJack, kJack).withCentre (inputJack (d)));
@@ -659,7 +662,7 @@ void PatchBay::paintJacks (juce::Graphics& g)
         juce::Colour col = volt;
         for (const auto& k : cables) if (k.on && k.dst == d) col = cableColour (k.src);
         state ({ false, d }, c, dstUsed[d] > 0, dstUsed[d] > 1 ? wellInk : col);
-        const bool on = dstUsed[d] > 0; const float w = d >= dCoreX ? 30.0f : d >= dFxMain ? 16.0f : 56.0f;
+        const bool on = dstUsed[d] > 0; const float w = narrow (d) ? 10.0f : d >= dCoreX && d != dLfo3 ? 34.0f : 46.0f;
         if (on) meter ({ c.x + 19, c.y + 5, w, 3 }, destLevel[(size_t) d], true);
         if (dstUsed[d] > 1) drawText (g, "x" + juce::String (dstUsed[d]), { c.x + 19, c.y + 10, w, 10 }, 10, notice, juce::Justification::centredLeft, true);
     }
@@ -779,7 +782,7 @@ void PatchBay::paint (juce::Graphics& g)
     bool srcOn[kNumSources] = {}, dstOn[kNumDests] = {};
     for (const auto& c : cables) if (c.on) srcOn[c.src] = dstOn[c.dst] = true;
     for (int s = 1; s < kNumSources; ++s) name (choices::sources()[s], juce::Rectangle<float> (74, 12).withCentre (outputJack (s) - Point (0, 24)), srcOn[s], juce::Justification::centred);
-    for (int d = 1; d < kNumDests; ++d)   name (shortName (d), juce::Rectangle<float> (d >= dCoreX ? 40.0f : d >= dFxMain ? 18.0f : 70.0f, 12).withPosition (inputJack (d) + Point (19, d >= dFxMain && d < dCoreX ? -7.0f : -11.0f)), dstOn[d], juce::Justification::centredLeft);
+    for (int d = 1; d < kNumDests; ++d)   name (shortName (d), juce::Rectangle<float> (narrow (d) ? 18.0f : d >= dCoreX && d != dLfo3 ? 44.0f : 56.0f, 12).withPosition (inputJack (d) + Point (19, narrow (d) ? -7.0f : -11.0f)), dstOn[d], juce::Justification::centredLeft);
 
     for (int k = 0; k < n; ++k) if (mode != Mode::plugging) paintTag (g, order[(size_t) k], lights.get (500 + order[(size_t) k]));
 

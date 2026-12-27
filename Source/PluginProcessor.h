@@ -9,6 +9,7 @@
 #include "dsp/Core.h"
 #include "dsp/Effects.h"
 #include "dsp/Engine.h"
+#include "dsp/LfoShape.h"
 #include "dsp/Sequencer.h"
 
 namespace ht
@@ -17,7 +18,18 @@ namespace ht
 // overlap, so changing one cannot disturb the other. Session is everything, for the host's
 // project file. FxUnit covers one effect, chosen by its prefix. When it is not in its home unit, the unit's number
 // follows after an @, as in "fx_dly_@0". Core is Engine Core.
-enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core };
+// Sampler is the sampler with its samples. Shape is one drawn LFO shape; the unit is the number of the LFO, "1" to "3".
+enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core, Sampler, Shape };
+
+// Where the pattern in the sequencer comes from. A sequence saved with a sound belongs to it: loading the sound brings it,
+// and leaving the sound for one without a sequence clears it. Any other pattern is a working pattern and stays while sounds change.
+enum class SequenceFrom { nowhere, library, sound };
+struct SequenceState
+{
+    juce::String name; SequenceFrom from = SequenceFrom::nowhere;      // of the pattern preset or the sound it was loaded from or saved to
+    bool owned = false;                                                // does the present sound have a saved sequence of its own?
+    Pattern::Values clean {}; std::vector<float> cleanSettings;        // to see whether it has been edited since
+};
 
 struct FactoryTables { std::vector<Wavetable::Ptr> tables = makeFactoryTables(); };
 
@@ -28,6 +40,9 @@ struct Snapshot
     FxOrder order;
     Wavetable::Ptr user[2];
     juce::String userName[2], presetName;
+    LfoShape shapes[3];
+    SampleSet::Ptr samples;
+    SequenceState sequence;
     bool soundOnly = false;             // taken before a sound change: going back leaves the sequencer alone
 };
 
@@ -52,7 +67,7 @@ public:
     bool acceptsMidi() const override                     { return true; }
     bool supportsMPE() const override                     { return prefs->mpe.load() != 0; }
     bool producesMidi() const override                    { return false; }
-    double getTailLengthSeconds() const override          { return 6.0; }
+    double getTailLengthSeconds() const override;
     int getNumPrograms() override                         { return 1; }
     int getCurrentProgram() override                      { return 0; }
     void setCurrentProgram (int) override                 {}
@@ -73,6 +88,15 @@ public:
 
     // --- Pattern, effect order and wavetables (message thread) ---
     Pattern pattern;
+    const SequenceState& sequenceState() const            { return sequence; }
+    bool sequenceModified() const;                        // edited since it was loaded or saved
+    bool sequenceEmpty() const;
+    void markSequenceClean (const juce::String& name, SequenceFrom);
+    void setSequenceOwned (bool b)                        { sequence.owned = b; }
+    void clearSequence();
+    void renameSequence (const juce::String& n)           { sequence.name = n; }
+    void audition (int note, float vel);                  // sounds one note until endAudition(), beside whatever plays
+    void endAudition();
     FxOrder getFxOrder() const;
     void setFxOrder (const FxOrder&);
 
@@ -101,6 +125,19 @@ public:
     void setUserTable (int osc, Wavetable::Ptr, const juce::String& name);
     juce::String tableName (int osc) const;
     Wavetable::Ptr userTable (int osc) const              { return user[osc]; }
+
+    // --- Drawn LFO shapes and samples (message thread). Neither counts as an undo step by itself: call beginEdit() first
+    const LfoShape& shape (int lfo) const                 { return shapes[(size_t) lfo]; }
+    void setShape (int lfo, LfoShape);                    // heard at once if the LFO is set to Drawn
+    const float* shapeTable (int lfo) const               { return shapeTables[(size_t) lfo]->data(); }
+    SampleSet::Ptr sampleSet() const                      { return samples; }
+    void setSampleSet (SampleSet::Ptr);                   // null: no samples
+    const SampleView& sampleView() const                  { return engine.sampleView; }
+    float lfoPhase (int lfo) const                        { return engine.lfoAt[(size_t) lfo].load (std::memory_order_relaxed); }
+    float envelopeLevel (int env) const                   { return engine.envLevel[(size_t) env].load (std::memory_order_relaxed); }
+    int envelopeStage (int env) const                     { return engine.envStage[(size_t) env].load (std::memory_order_relaxed); }        // Envelope::Stage
+    float sourceLevel (int source) const                  { return engine.sourceLevel[(size_t) source].load (std::memory_order_relaxed); }   // 0, 1: oscillators, 2: sampler
+    int linkedSamples() const                             { return linkedInProject.load(); }        // how many samples the last saved project only points to
 
     // --- State shared by sessions and presets ---
     juce::ValueTree saveTree (Kind, const juce::String& unitPrefix = {}) const;
@@ -135,6 +172,7 @@ public:
     float liveMod (int dest) const                        { return engine.liveMod (dest); }
     float liveSource (int source) const                   { return engine.liveSource (source); }
     int activeVoices() const                              { return engine.activeVoices(); }
+    float bendRange (bool up) const                       { const float d = value ("bend_down"); return up || d < -0.5f ? value ("bend") : d; }        // in semitones
     float pitchBend() const                               { const int v = wheelBend.load(); return v >= 0 ? (float) (v - 8192) / 8192.0f : engine.pitchBend(); }        // -1..1: a move still on its way counts
     int currentStep() const                               { return sequencer.currentStep(); }
     float gainReduction (int unit) const                  { return fx.gainReduction (unit); }
@@ -148,7 +186,7 @@ public:
     juce::SharedResourcePointer<Prefs> prefs;
 
 private:
-    struct Bind { std::atomic<float>* source; float* target; bool smooth; };
+    struct Bind { std::atomic<float>* source; float* target; bool smooth, early; };       // early: needed when a note starts, so it cannot wait for the first chunk after a jump
 
     juce::SharedResourcePointer<FactoryTables> factory;
 
@@ -179,6 +217,12 @@ private:
     std::vector<Wavetable::Ptr> tablePool;                // keeps tables alive so the audio thread never frees one
     Wavetable::Ptr user[2];
     juce::String userName[2];
+    std::array<LfoShape, 3> shapes, cleanShapes;
+    std::array<LfoShape::TablePtr, 3> shapeTables, shapesPending, shapesPlaying;
+    std::vector<LfoShape::TablePtr> shapePool;
+    SampleSet::Ptr samples, samplesPending, samplesPlaying, cleanSamples;
+    mutable std::atomic<int> linkedInProject { 0 };
+    std::vector<SampleSet::Ptr> samplePool;               // as with the tables: the audio thread never holds the last reference
 
     juce::SpinLock introLock;
     std::shared_ptr<juce::AudioBuffer<float>> introSound;
@@ -203,6 +247,11 @@ private:
     juce::CriticalSection unitLock;
     void refreshUnits();
     std::vector<float> clean;
+    SequenceState sequence;
+    std::vector<float> sequenceSettings() const;
+    std::atomic<int> auditionWanted { 0 }, auditionEnded { 0 }; int auditionSerial = 0;        // serial, note and velocity in one number
+    int auditionSeen = 0; double auditionAge = 0; bool auditionOn = false;                     // the audio thread's side
+    void playAudition (int numSamples);
     void applyTuning();
     const juce::MidiBuffer& filterMidi (const juce::MidiBuffer&);
     void randomiseEffect (int unit);

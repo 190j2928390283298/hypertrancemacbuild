@@ -76,10 +76,20 @@ float Feel::down (bool b)
 }
 float Feel::follow (float v, bool held) { const float t = held ? kFollow : kGlide; return set (place, v, t, t); }
 void Feel::fire() { if (! reduced() && owner.isShowing()) { glint = 1; wake(); } }
-void Feel::rest() { for (auto* v : { &hover, &press, &lamp, &place }) v->rest(); glint = 0; if (dimming) { dim.step (1.0e6f); owner.setAlpha (dim); dimming = false; } }
+// JUCE draws a translucent component through a layer that can be as large as the whole window. As an effect it only needs
+// a picture of its own size, which makes a page with many dimmed controls more than ten times faster on dense screens.
+struct Dimmed : juce::ImageEffectFilter
+{
+    void applyEffect (juce::Image& i, juce::Graphics& g, float, float) override { g.setOpacity (1); g.drawImageAt (i, 0, 0); }       // JUCE has already made the picture translucent
+};
+static void dimTo (juce::Component& c, float alpha)
+{
+    static Dimmed effect; c.setAlpha (alpha); c.setComponentEffect (alpha < 0.999f && c.getCachedComponentImage() == nullptr ? &effect : nullptr);         // one that keeps a picture of itself needs no help
+}
+void Feel::rest() { for (auto* v : { &hover, &press, &lamp, &place }) v->rest(); glint = 0; if (dimming) { dim.step (1.0e6f); dimTo (owner, dim); dimming = false; } }
 void Feel::fade (float a)
 {
-    if (! owner.isShowing() || reduced()) { dim.jump (a); dimming = false; owner.setAlpha (a); return; }
+    if (! owner.isShowing() || reduced()) { dim.jump (a); dimming = false; dimTo (owner, a); return; }
     if (! dimming) dim.jump (owner.getAlpha());
     if (dim.aim (a, kLampOn * 2, kLampOff)) { dimming = true; wake(); }
 }
@@ -88,7 +98,7 @@ bool Feel::step (float ms)
     bool moved = false;
     for (auto* v : { &hover, &press, &lamp, &place }) moved = v->step (ms) || moved;
     if (glint > 0) { glint = juce::jmax (0.0f, glint - ms / kFlash); moved = true; }
-    if (dimming) { dim.step (ms); owner.setAlpha (dim); dimming = dim.moving(); }
+    if (dimming) { dim.step (ms); dimTo (owner, dim); dimming = dim.moving(); }
     if (moved) owner.repaint();
     return moved || dimming;
 }
@@ -123,50 +133,80 @@ bool Cells::step (float ms)
 static float ease (float t) { t = juce::jlimit (0.0f, 1.0f, t); return 1 - (1 - t) * (1 - t); }
 constexpr float kLongest = 34;                        // a slow frame may not swallow an opening
 
-// The window is there at full size from the start, so the mouse finds every item at once. Its rows roll
-// down from under the top edge, behind a line of light.
-struct Menus::Unroll : public juce::ImageEffectFilter
+float Menus::unrolled (float t) { return ease (0.2f + 0.8f * juce::jlimit (0.0f, 1.0f, t)); }
+void Menus::edge (juce::Graphics& g, float w, float y, float t)
 {
-    float t = 0; bool seen = false;
-    void applyEffect (juce::Image& content, juce::Graphics& g, float scale, float) override
+    using namespace theme;
+    g.setGradientFill ({ volt.withAlpha (0.0f), 0, y - 14, volt.withAlpha (0.28f * (1 - t)), 0, y, false }); g.fillRect (2.0f, y - 14, w - 4, 14.0f);
+    g.setColour (hot == juce::Colours::white ? ice : volt); g.fillRect (2.0f, y - 1, w - 4, 1.0f);
+}
+
+// The menu is there at full size from the start, so the mouse finds every item at once. Its rows roll down from under the
+// top edge, behind a line of light. Only the strip that is uncovered is drawn in each frame.
+struct Menus::Picture : public juce::CachedComponentImage
+{
+    explicit Picture (juce::Component& c) : owner (c) {}
+    juce::Component& owner; juce::Image image; juce::RectangleList<int> valid; float scale = 1, t = 1; bool still = false;        // still: a repaint that is asked for now is about movement, not new contents
+    int height() const { return t >= 1 ? owner.getHeight() : juce::roundToInt ((float) owner.getHeight() * unrolled (t)); }
+    void paint (juce::Graphics& g) override
     {
-        seen = true;
-        using namespace theme;
-        const float w = (float) content.getWidth() / scale, h = (float) content.getHeight() / scale, e = ease (0.12f + 0.88f * t), edge = std::round (h * e);
-        const juce::Graphics::ScopedSaveState state (g);
-        g.addTransform (juce::AffineTransform::scale (scale));
-        skin().menu (g, { 0, 0, w, h });
+        scale = g.getInternalContext().getPhysicalPixelScaleFactor(); const auto area = owner.getLocalBounds(); const auto size = area * scale;
+        if (image.isNull() || image.getBounds() != size)
         {
-            const juce::Graphics::ScopedSaveState inner (g);
-            g.reduceClipRegion (0, 0, juce::roundToInt (w), (int) edge);
-            g.setOpacity (0.35f + 0.65f * e);
-            g.drawImageTransformed (content, juce::AffineTransform::scale (1 / scale).translated (0, std::round (-8 * (1 - e) * scale) / scale));
+            image = juce::Image (juce::Image::ARGB, juce::jmax (1, size.getWidth()), juce::jmax (1, size.getHeight()), true, *g.getInternalContext().getPreferredImageTypeForTemporaryImages());
+            image.setBackupEnabled (false); valid.clear();
         }
-        if (edge < h - 1)
+        if (auto pixels = image.getPixelData()) if (auto* kept = pixels->getBackupExtensions()) if (kept->needsBackup() && ! kept->canBackup()) valid.clear();       // the graphics device it was on has gone
+        if (! valid.containsRectangle (area))
         {
-            g.setGradientFill ({ volt.withAlpha (0.0f), 0, edge - 14, volt.withAlpha (0.28f * (1 - t)), 0, edge, false }); g.fillRect (2.0f, edge - 14, w - 4, 14.0f);
-            g.setColour (hot == juce::Colours::white ? ice : volt); g.fillRect (2.0f, edge - 1, w - 4, 1.0f);
+            juce::Graphics into (image); auto& c = into.getInternalContext(); c.addTransform (juce::AffineTransform::scale (scale));
+            for (const auto& r : valid) c.excludeClipRectangle (r);
+            owner.paintEntireComponent (into, true); valid = area;
         }
+        const juce::Graphics::ScopedSaveState state (g); const int h = height();
+        if (t < 1) g.reduceClipRegion (area.withHeight (h));
+        g.setColour (juce::Colours::black); g.drawImageTransformed (image, juce::AffineTransform::scale ((float) area.getWidth() / (float) size.getWidth(), (float) area.getHeight() / (float) size.getHeight()), false);
+        if (t < 1) edge (g, (float) area.getWidth(), (float) h, t);
     }
+    void move (float by)                               // further open
+    {
+        const int before = height(); t = juce::jmin (1.0f, t + by); const int after = height();
+        still = true; owner.repaint (0, before - 15, owner.getWidth(), after - before + 16); if (t >= 1) owner.setOpaque (true); still = false;
+    }
+    bool invalidateAll() override                            { if (! still) valid.clear(); return true; }
+    bool invalidate (const juce::Rectangle<int>& r) override { if (! still) valid.subtract (r); return true; }
+    void releaseResources() override {}                       // it is needed once more, for the way out
 };
-// What the menu looked like as it closed, with the chosen row still lit
+// What a menu looked like as it closed, with the chosen row still lit
 struct Menus::Ghost : public juce::Component
 {
-    juce::Image image; float t = 0;
+    juce::Image image; float t = 0; bool seen = false;
     Ghost() { setInterceptsMouseClicks (false, false); setAccessible (false); }
-    void paint (juce::Graphics& g) override { g.setOpacity ((1 - t) * (1 - t) * 0.9f); g.drawImage (image, getLocalBounds().toFloat().translated (0, std::round (-4 * ease (t)))); }
+    void paint (juce::Graphics& g) override { seen = true; g.setOpacity (1 - t); g.drawImage (image, getLocalBounds().toFloat()); }
 };
 
 Menus::Menus() = default;
-Menus::~Menus() { for (auto& w : windows) if (w.component != nullptr) { w.component->removeComponentListener (this); if (w.effect != nullptr) w.component->setComponentEffect (nullptr); } }
+Menus::~Menus() { for (auto& w : windows) if (w.component != nullptr) { w.component->removeComponentListener (this); w.component->setCachedComponentImage (nullptr); } }
 
 void Menus::opened (juce::Component& c)
 {
     windows.erase (std::remove_if (windows.begin(), windows.end(), [] (auto& w) { return w.component == nullptr; }), windows.end());
     if (windows.empty()) { rows.clear(); ticks.clear(); }
-    windows.push_back ({ &c, reduced() ? nullptr : std::make_unique<Unroll>() });
-    c.addComponentListener (this);
-    if (windows.back().effect != nullptr) { c.setComponentEffect (windows.back().effect.get()); wake(); }
+    auto* picture = new Picture (c); c.setCachedComponentImage (picture); c.addComponentListener (this); windows.push_back ({ &c, picture, c.getParentComponent(), c.getBounds() });
+    if (! reduced()) { picture->t = 0; c.setOpaque (false); run (c.getParentComponent() != nullptr ? *c.getParentComponent() : c); }
+}
+float Menus::opening (const juce::Component& c) const { for (auto& w : windows) if (w.component == &c && w.picture != nullptr) return w.picture->t; return 1; }
+void Menus::run (juce::Component& on)
+{
+    if (watched != &on || screen.isEmpty()) { watched = &on; last = 0; screen = juce::VBlankAttachment (&on, [this] { frame(); }); }
+    wake();
+}
+void Menus::frame()
+{
+    const auto now = juce::Time::getMillisecondCounterHiRes(); const float ms = last > 0 ? (float) juce::jlimit (0.0, (double) kLongest, now - last) : 0.0f; last = now;
+    for (auto& w : windows) if (w.component != nullptr && w.picture != nullptr && w.picture->t < 1 && ! w.picture->image.isNull()) w.picture->move (ms / kMenuIn);
+    for (auto& g : ghosts) if (g->seen) { g->t = juce::jmin (1.0f, g->t + ms / kMenuOut); g->repaint(); }
+    ghosts.erase (std::remove_if (ghosts.begin(), ghosts.end(), [] (auto& g) { return g->t >= 1 || g->getParentComponent() == nullptr; }), ghosts.end());
 }
 float Menus::lit (const void* item, bool on) { auto& v = rows[item]; if (v.aim (on ? 1.0f : 0.0f, kHoverIn, kHoverOut * 0.8f)) wake(); return v; }
 float Menus::fresh (const void* item)
@@ -176,38 +216,29 @@ float Menus::fresh (const void* item)
     if (isNew) { i->second.jump (1); i->second.aim (0, 700, 700); wake(); }
     return i->second;
 }
-bool Menus::step (float ms)
+bool Menus::step (float ms)                             // the lights on the rows; frame() does the rest
 {
-    bool working = false, repaint = false;
+    bool repaint = false, moving = ! ghosts.empty();
     for (auto* set : { &rows, &ticks }) for (auto& item : *set) repaint = item.second.step (ms) || repaint;
-    for (auto& w : windows)
-    {
-        if (w.component == nullptr) continue;
-        if (w.effect != nullptr)
-        {
-            if (w.effect->seen) w.effect->t += juce::jmin (ms, kLongest) / kUnfold;
-            working = true; w.component->repaint();
-            if (w.effect->t >= 1) { w.component->setComponentEffect (nullptr); w.effect.reset(); }
-        }
-        else if (repaint) w.component->repaint();
-    }
-    for (auto& g : ghosts) { g->t += ms / kFold; g->repaint(); }
-    ghosts.erase (std::remove_if (ghosts.begin(), ghosts.end(), [] (auto& g) { return g->t >= 1; }), ghosts.end());
-    return working || repaint || ! ghosts.empty();
+    for (auto& w : windows) if (w.component != nullptr) { if (w.picture != nullptr && w.picture->t < 1) moving = true; if (repaint) w.component->repaint(); }
+    if (! moving && ! screen.isEmpty()) { screen = {}; watched = nullptr; }
+    return moving || repaint;
 }
-void Menus::componentVisibilityChanged (juce::Component& c)
+void Menus::leave (juce::Component& parent, juce::Image image, juce::Rectangle<int> area)
 {
-    if (c.isVisible()) return;
-    for (auto& w : windows) if (w.component == &c && w.effect != nullptr) { c.setComponentEffect (nullptr); w.effect.reset(); }
-    if (stage == nullptr || ! stage->isShowing() || reduced()) return;
-    if (! stage->getLocalBounds().contains (stage->getLocalArea (&c, c.getLocalBounds()).getCentre())) return;        // a menu of the settings window
-    auto g = std::make_unique<Ghost>();
-    g->image = c.createComponentSnapshot (c.getLocalBounds(), false, juce::jmax (1.0f, juce::Component::getApproximateScaleFactorForComponent (stage)));
-    stage->addAndMakeVisible (*g); g->setBounds (stage->getLocalArea (&c, c.getLocalBounds())); g->toFront (false);
-    ghosts.push_back (std::move (g)); wake();
+    if (reduced() || image.isNull() || ! parent.isShowing()) return;
+    auto g = std::make_unique<Ghost>(); g->image = std::move (image); parent.addAndMakeVisible (*g); g->setAlwaysOnTop (true); g->setBounds (area); ghosts.push_back (std::move (g)); run (parent);
 }
+// Whichever way it closed: with a choice, with a click elsewhere, with a key, or because its page went away
+void Menus::gone (Window& w)
+{
+    if (auto* p = std::exchange (w.picture, nullptr); p != nullptr && w.parent != nullptr) leave (*w.parent, p->t >= 0.5f ? p->image : juce::Image(), w.area);
+}
+void Menus::componentVisibilityChanged (juce::Component& c) { if (! c.isVisible()) for (auto& w : windows) if (w.component == &c) gone (w); }
+void Menus::componentMovedOrResized (juce::Component& c, bool, bool) { for (auto& w : windows) if (w.component == &c) { w.parent = c.getParentComponent(); w.area = c.getBounds(); } }
 void Menus::componentBeingDeleted (juce::Component& c)
 {
+    for (auto& w : windows) if (w.component == &c) gone (w);
     windows.erase (std::remove_if (windows.begin(), windows.end(), [&c] (auto& w) { return w.component == nullptr || w.component == &c; }), windows.end());
 }
 

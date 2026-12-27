@@ -13,11 +13,12 @@ namespace
     const juce::Rectangle<float> kChassis { 312, 21, 616, 573 };
     constexpr const char* kCharacters[4] = { "Hollow", "Vocal", "Metallic", "Resonant" };
     inline float smooth (float a, float b, float v) { const float t = juce::jlimit (0.0f, 1.0f, (v - a) / (b - a)); return t * t * (3 - 2 * t); }
+    constexpr float kHalo = 1.31f;                               // how far the light around the ball can reach, in radii
     inline juce::uint8 byte (float v) { return (juce::uint8) juce::jlimit (0, 255, juce::roundToInt (v * 255)); }
 }
 
 // ----------------------------------------------------------------- The ball
-CoreSphere::CoreSphere() : blend ((size_t) (kLat * kLon)), image (juce::Image::ARGB, kSize, kSize, true)
+CoreSphere::CoreSphere() : blend ((size_t) (kLat * kLon))
 {
     // What each character looks like, unrolled: latitude down, longitude across
     juce::Random r (7); std::vector<float> facet (16 * 48); for (auto& f : facet) f = r.nextFloat();
@@ -40,21 +41,28 @@ CoreSphere::CoreSphere() : blend ((size_t) (kLat * kLon)), image (juce::Image::A
             const float wave = std::pow (0.5f + 0.5f * std::cos (lat * 44 + 1.2f * std::sin (lon * 4)), 5.0f) * (0.45f + 0.55f * std::pow (0.5f + 0.5f * std::cos (lon * 8), 2.0f));
             patterns[3][at] = byte (0.04f + 0.96f * wave);
         }
+    setScale (1);
+}
 
-    const float tilt = 0.36f, ct = std::cos (tilt), st = std::sin (tilt), half = kSize * 0.5f;
+void CoreSphere::setScale (float s)
+{
+    s = juce::jlimit (0.5f, 2.0f, s); if (std::abs (s - drawnScale) < 0.0005f) return;
+    drawnScale = s; size = (int) std::ceil (kArea * s - 0.01f); image = juce::Image (juce::Image::ARGB, size, size, true); pixels.clear(); around.clear();
+    const float tilt = 0.36f, ct = std::cos (tilt), st = std::sin (tilt), half = kRadius * s, mid = kArea * 0.5f * s;
     auto unroll = [&] (float x, float y, float z, juce::uint8& lat, juce::uint16& lon)
     {
         const float yy = y * ct + z * st, zz = z * ct - y * st;                    // leans towards you, so the pole is in view
         lat = (juce::uint8) juce::jlimit (0, 255, (int) (std::acos (juce::jlimit (-1.0f, 1.0f, yy)) / kPi * 256));
         lon = (juce::uint16) ((int) ((std::atan2 (x, zz) / kTau + 1.0f) * kLon) & (kLon - 1));
     };
-    for (int py = 0; py < kSize; ++py)
-        for (int px = 0; px < kSize; ++px)
+    for (int py = 0; py < size; ++py)
+        for (int px = 0; px < size; ++px)
         {
-            const float x = ((float) px + 0.5f - half) / (half - 1), y = (half - (float) py - 0.5f) / (half - 1), r2 = x * x + y * y, rr = std::sqrt (r2);
+            const float x = ((float) px + 0.5f - mid) / (half - 1), y = (mid - (float) py - 0.5f) / (half - 1), r2 = x * x + y * y, rr = std::sqrt (r2);
+            if (rr > 0.975f && rr < kHalo) around.push_back ({ (juce::uint32) (py << 16 | px), (juce::uint16) juce::jmin (1023, (int) (rr / kHalo * 1024)) });
             const float cover = juce::jlimit (0.0f, 1.0f, (1 - rr) * (half - 1) + 0.5f); if (cover <= 0) continue;
             const float z = std::sqrt (juce::jmax (0.0f, 1 - r2));
-            Pixel q {}; q.at = (juce::uint32) (py * kSize + px); q.cover = byte (cover);
+            Pixel q {}; q.at = (juce::uint32) (py << 16 | px); q.cover = byte (cover);
             unroll (x, y, z, q.lat, q.lon);
             const float k = 0.60f, ix = x / k, iy = y / k, i2 = ix * ix + iy * iy;      // a second, smaller ball inside
             if (i2 < 1) { const float iz = std::sqrt (1 - i2); unroll (ix, iy, iz, q.innerLat, q.innerLon); q.inner = byte ((0.35f + 0.65f * iz) * smooth (1.0f, 0.86f, i2)); }
@@ -68,7 +76,7 @@ CoreSphere::CoreSphere() : blend ((size_t) (kLat * kLon)), image (juce::Image::A
             const float spark = std::exp (-((x + 0.42f) * (x + 0.42f) + (y - 0.62f) * (y - 0.62f)) * 260) * 0.9f;
             const float edge = smooth (0.955f, 0.985f, rr) * (0.35f + 0.65f * juce::jlimit (0.0f, 1.0f, 0.5f - x * 0.4f + y * 0.6f));
             const float cold = rim * 0.55f + window * 0.55f + floorLight * 0.30f, white = window * 0.45f + spark + edge * 0.75f;
-            q.shine[0] = byte (cold * 0.55f + white * 0.92f); q.shine[1] = byte (cold * 0.74f + white * 0.96f); q.shine[2] = byte (cold + white);
+            q.shine = juce::Colour (byte (cold * 0.55f + white * 0.92f), byte (cold * 0.74f + white * 0.96f), byte (cold + white)).getARGB() & 0xffffffu;
             pixels.push_back (q);
         }
 }
@@ -108,16 +116,22 @@ const juce::Image& CoreSphere::render (const Look& l)
     const int turn = (int) (std::fmod (l.turn, 1.0f) * kLon), back = kLon * 4 - (int) (std::fmod (l.turn * 1.7f, 1.0f) * kLon);
     const auto* skinTexture = blend.data();
     juce::Image::BitmapData d (image, juce::Image::BitmapData::writeOnly); jassert (d.pixelStride == 4);
+    auto place = [&d] (juce::uint32 at) { return reinterpret_cast<juce::PixelARGB*> (d.data + (int) (at >> 16) * d.lineStride) + (at & 0xffff); };
+    {   // light around the ball
+        const float reach = (1.20f + 0.10f * l.level) / kHalo, alpha = l.lit * (0.35f + 0.65f * l.level); const auto tint = volt.interpolatedWith (violet, 0.6f * l.y); juce::PixelARGB light[1024];
+        for (int i = 0; i < 1024; ++i) { const float at = ((float) i + 0.5f) / 1024 / reach; light[i] = tint.withAlpha (alpha * (at < 0.45f ? 1 - 0.58f * at / 0.45f : juce::jmax (0.0f, 0.42f * (1 - at) / 0.55f))).getPixelARGB(); }
+        for (const auto& q : around) *place (q.at) = light[q.r];
+    }
     for (const auto& q : pixels)
     {
         const int outer = skinTexture[(size_t) q.lat * kLon + (size_t) ((q.lon + turn) & (kLon - 1))] * q.shell * band[q.lat];                 // 8 + 8 + 8 bits
         const int deepIn = q.inner == 0 ? 0 : skinTexture[(size_t) q.innerLat * kLon + (size_t) ((q.innerLon + back) & (kLon - 1))] * q.inner * inner[q.innerLat];
-        const int light = juce::jmin (767, (int) (((juce::int64) outer * 3 + (juce::int64) deepIn * 2 + (juce::int64) q.glow * glow * 700) >> 16));
-        const juce::uint32 c = ramp[light]; const int shade = 128 + (q.shade >> 1);
-        int cr = ((int) (c >> 16 & 255) * shade >> 8) + q.shine[0], cg = ((int) (c >> 8 & 255) * shade >> 8) + q.shine[1], cb = ((int) (c & 255) * shade >> 8) + q.shine[2];
-        juce::PixelARGB out ((juce::uint8) 255, (juce::uint8) juce::jmin (255, cr), (juce::uint8) juce::jmin (255, cg), (juce::uint8) juce::jmin (255, cb));
-        if (q.cover < 255) out.multiplyAlpha ((int) q.cover);
-        reinterpret_cast<juce::PixelARGB*> (d.data + (int) (q.at / kSize) * d.lineStride)[q.at % kSize] = out;
+        const int light = juce::jmin (767, (outer * 3 + deepIn * 2 + q.glow * glow * 700) >> 16);
+        // shaded, and the reflections added, red and blue in one go
+        const juce::uint32 c = ramp[light], shade = 128u + (q.shade >> 1); juce::uint32 rb = ((c & 0xff00ffu) * shade >> 8 & 0xff00ffu) + (q.shine & 0xff00ffu), gr = ((c >> 8 & 255u) * shade >> 8) + (q.shine >> 8 & 255u);
+        const juce::uint32 over = rb & 0x1000100u; rb = (rb | (over - (over >> 8))) & 0xff00ffu; gr = juce::jmin (255u, gr);
+        juce::PixelARGB out (255, (juce::uint8) (rb >> 16), (juce::uint8) gr, (juce::uint8) rb);
+        auto* to = place (q.at); if (q.cover < 255) { out.multiplyAlpha ((int) q.cover); to->blend (out); } else *to = out;
     }
     return image;
 }
@@ -190,7 +204,9 @@ void SphereControl::mouseWheelMove (const juce::MouseEvent& e, const juce::Mouse
 void SphereControl::frame()
 {
     if (! isShowing()) { lastMs = 0; return; }
-    const int rate = ui.proc.prefs->coreFrames.load(); const double ms = juce::Time::getMillisecondCounterHiRes(), gap = juce::jmax (rate == 0 ? 60.0 : rate == 2 ? 12.0 : 30.0, cost * 8);        // on a slow or very dense screen it draws less often rather than take more than an eighth of the time
+    // At 60 a second every refresh of a 60 Hz screen gets its picture, and faster screens every one or every second. Only
+    // where drawing takes more than about 10 ms does it draw less often, rather than hold up the rest of the window.
+    const int rate = ui.proc.prefs->coreFrames.load(); const double ms = juce::Time::getMillisecondCounterHiRes(), gap = juce::jmax (rate == 0 ? 60.0 : rate == 2 ? 9.5 : 30.0, cost * (rate == 2 ? 1.6 : 8));
     if (lastMs <= 0) lastMs = ms - gap;
     if (ms - lastMs < gap) return;
     advance ((float) juce::jmin (0.1, (ms - lastMs) * 0.001)); lastMs = ms;
@@ -225,7 +241,9 @@ void SphereControl::advance (float dt)
     trailing = on && sounding && (ui.proc.value ("core_motion") > 0.005f || std::abs (core.shownX.load() - px.getValue()) + std::abs (core.shownY.load() - py.getValue()) > 0.02f);
     if ((calm || (! on && spin < 0.0005f)) && ! moved && ! alive && ripples.empty() && still && juce::approximatelyEqual (look.lit, on ? 1.0f : 0.16f)) return;      // nothing to show
     still = ! moved && ! alive;
-    repaint();
+    // What is drawn is round, so the corners of the square are left alone
+    const int w = getWidth(), h = getHeight(), cut = juce::roundToInt ((float) w * 0.13f);
+    repaint (cut, 0, w - 2 * cut, h); repaint (0, cut, cut, h - 2 * cut); repaint (w - cut, cut, cut, h - 2 * cut);
 }
 
 // A thin chrome hoop around the ball, seen at an angle. The half that is nearer is drawn after the ball.
@@ -246,16 +264,14 @@ void SphereControl::paint (juce::Graphics& g)
 {
     const auto began = juce::Time::getMillisecondCounterHiRes();
     const auto c = centre(); const float t = look.turn;
-    {   // light around the ball. Behind it there is nothing to see, so nothing is drawn there
-        const float size = kRadius * (1.20f + 0.10f * look.level), alpha = look.lit * (0.35f + 0.65f * look.level); const auto tint = volt.interpolatedWith (violet, 0.6f * look.y);
-        juce::ColourGradient f (tint.withAlpha (alpha), c.x, c.y, tint.withAlpha (0.0f), c.x + size, c.y, true); f.addColour (0.45, tint.withAlpha (alpha * 0.42f));
-        juce::Path ring; ring.addEllipse (juce::Rectangle<float> (size * 2, size * 2).withCentre (c)); ring.addEllipse (juce::Rectangle<float> (kRadius * 1.95f, kRadius * 1.95f).withCentre (c)); ring.setUsingNonZeroWinding (false);
-        g.setGradientFill (f); g.fillPath (ring);
+    {   // the ball is drawn anew for the resolution of the screen, once that has settled
+        const float now = g.getInternalContext().getPhysicalPixelScaleFactor(); if (std::abs (now - wantedScale) > 0.0005f) { scaleSince = wantedScale > 0 ? began : 0; wantedScale = now; }
+        if (began - scaleSince > 200) ball.setScale (wantedScale);
     }
     for (int i = 0; i < 2; ++i) orbitRing (g, kRadius * (i ? 1.19f : 1.12f), i ? 0.30f : 0.22f, (i ? -0.42f : 0.30f) + 0.16f * std::sin (t * (i ? 2.2f : 1.6f) + (float) i), t * (i ? 2.0f : -1.4f) + 0.3f * (float) i + 10, false);
 
     g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality); g.setOpacity (1);
-    g.drawImage (ball.render (look), juce::Rectangle<float> (kRadius * 2, kRadius * 2).withCentre (c));
+    g.drawImageTransformed (ball.render (look), juce::AffineTransform::scale (1 / ball.scale()).translated (c - Point (CoreSphere::kArea, CoreSphere::kArea) * 0.5f));
 
     // The two lines of the present position, bent over the surface
     auto line = [&] (bool upright, float v, float alpha)
@@ -285,7 +301,7 @@ void SphereControl::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white); g.drawEllipse (juce::Rectangle<float> (19, 19).withCentre (m), 1.8f); g.fillEllipse (juce::Rectangle<float> (6, 6).withCentre (m));
 
     for (int i = 0; i < 2; ++i) orbitRing (g, kRadius * (i ? 1.19f : 1.12f), i ? 0.30f : 0.22f, (i ? -0.42f : 0.30f) + 0.16f * std::sin (t * (i ? 2.2f : 1.6f) + (float) i), t * (i ? 2.0f : -1.4f) + 0.3f * (float) i + 10, true);
-    cost += 0.15 * (juce::Time::getMillisecondCounterHiRes() - began - cost);
+    cost += 0.15 * (juce::Time::getMillisecondCounterHiRes() - began - cost); ++pictures;
 }
 
 // -------------------------------------------------------------- Resonators
@@ -421,7 +437,10 @@ void CorePage::paint (juce::Graphics& g)
     if (s.size() > 8)
     {
         auto small = [&g] (const juce::String& t, juce::Rectangle<float> r, juce::Colour c, juce::Justification j = juce::Justification::centredLeft, bool bold = false) { drawText (g, t, r, 10, c, j, bold); };
+        // The sphere has this page drawn behind it sixty times a second, so whatever lies elsewhere is left out
         auto r = plate (0).toFloat().reduced (8, 5);
+        if (g.clipRegionIntersects (plate (0).getUnion (plate (1))) || g.clipRegionIntersects (plate (2).getUnion (plate (3))))
+        {
         small ("X", r.withHeight (26), faint); drawText (g, s[0], r.withHeight (26), 20, hot, juce::Justification::centredRight, true); small ("Y", r.withTrimmedTop (28), faint); drawText (g, s[1], r.withTrimmedTop (28), 20, hot, juce::Justification::centredRight, true);
         r = plate (1).toFloat().reduced (8, 5);
         small ("Character", r.withHeight (12), faint); small (s[2], r.withTrimmedTop (14).withHeight (14), hot, juce::Justification::centredLeft, true); if (s[3].isNotEmpty()) small ("> " + s[3], r.withTrimmedTop (28).withHeight (14), ice, juce::Justification::centredLeft, true); small (s[4], r.withTrimmedTop (41).withHeight (14), violet);
@@ -431,16 +450,20 @@ void CorePage::paint (juce::Graphics& g)
         small ("Engine", r.withHeight (12), faint); drawText (g, s[7], r.withTrimmedTop (13).withHeight (24), 20, lit ? hot : mute, juce::Justification::centredLeft, true); small (lit ? "In the signal" : "Bypassed", r.withTrimmedTop (41).withHeight (14), lit ? ice : faint);
         for (int c = 0; c < 4; ++c) { glass (g, plate (c).toFloat()); bevel (g, plate (c).toFloat(), false, 2); }
 
+        }
         // Under the sphere: how far along X we are
+        if (g.clipRegionIntersects ({ 312, 594, 616, 60 }))
+        {
         const float at = (float) s[8].getIntValue() / 1000, x0 = (float) stop (0).getCentreX(), x1 = (float) stop (3).getCentreX(), px = x0 + at * (x1 - x0);
-        for (int k = 0; k < 4; ++k) { const float near = juce::jlimit (0.0f, 1.0f, 1 - std::abs (at * 3 - (float) k)); drawText (g, kCharacters[k], stop (k).toFloat(), 10, near > 0.18f ? faint.interpolatedWith (hot, near) : faint, juce::Justification::centred, near > 0.5f); g.setColour (near > 0.5f ? ice : steel); g.fillRect ((float) stop (k).getCentreX() - 1, 621.0f, 3.0f, 9.0f); }
+        for (int k = 0; k < 4; ++k) { const float closeness = juce::jlimit (0.0f, 1.0f, 1 - std::abs (at * 3 - (float) k)); drawText (g, kCharacters[k], stop (k).toFloat(), 10, closeness > 0.18f ? faint.interpolatedWith (hot, closeness) : faint, juce::Justification::centred, closeness > 0.5f); g.setColour (closeness > 0.5f ? ice : steel); g.fillRect ((float) stop (k).getCentreX() - 1, 621.0f, 3.0f, 9.0f); }
         for (float q = x0; q <= x1; q += 6) { g.setColour (q <= px ? volt : cobaltLo); g.fillRect (q, 624.0f, 4.0f, 3.0f); }
         light::bloom (g, { px, 625.5f }, 16, ice, lit ? 0.8f : 0.25f); g.setColour (juce::Colours::white); g.fillRect (std::round (px) - 1, 619.0f, 3.0f, 13.0f);
         if (! lit) drawText (g, "Engine Core is off. Switch it on at the top left to hear it.", { 316, 634, 608, 12 }, 10, notice);
         glass (g, { 316, 597, 608, 52 });
 
+        }
         // The path of the sound
-        const juce::Rectangle<float> flow (944, 440, 284, 174); const bool after = ui.proc.value ("core_place") > 0.5f;
+        const juce::Rectangle<float> flow (944, 440, 284, 174); if (! g.clipRegionIntersects (flow.getSmallestIntegerContainer())) return; const bool after = ui.proc.value ("core_place") > 0.5f;
         const juce::String steps[] = { "Oscillators", "Filters", after ? "Effects A to J" : "Engine Core", after ? "Engine Core" : "Effects A to J", "Volume and output" };
         for (int k = 0; k < 5; ++k)
         {

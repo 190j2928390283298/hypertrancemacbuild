@@ -41,22 +41,65 @@ Then rescan plugins in your DAW.
 
 | To do this | Do this |
 | --- | --- |
-| Set an exact value | Right-click a knob, then **Type a value** |
+| Set an exact value | Right-click a knob, then **Type a value**. A second right-click closes the menu |
 | Reset a control | Double-click it (you can change what a double-click does in **Options**) |
 | Reshape the whole sound | **Core** tab: switch Engine Core on and drag across the sphere |
 | Change the effect in a unit | **Effects** tab: the menu in the title bar of each window |
 | Modulate something | On the **Matrix** tab, choose a source and a target on a free row, then drag the amount |
+| Modulate a knob by dragging | Drag the label of an LFO or envelope, such as **L1** or **not used**, onto the knob. The small tags on knobs can be dragged too. For a knob on another page, wait over that page's button on the way. Esc gives up |
 | Modulate a knob without leaving the page | Right-click it, then **Modulate with**. **Show in Matrix** jumps to its rows |
 | Assign a hardware knob | Right-click, then **MIDI learn**, and move the hardware control |
 | Import a wavetable | Drop a WAV on an oscillator display, or press **Edit** |
 | Reorder effects | Drag a window by its title bar |
 | Send a pattern to the DAW | Drag **Drag MIDI to DAW** onto a track |
 | Play notes from the computer keyboard | Switch on **Type to play**, left of the piano. A to ; are the white keys, W to P the black ones |
+| Set how far the wheel bends | **Options > MIDI and keys**: up and down each have their own range |
 | Bend by an exact amount | Watch the number beside the pitch wheel, in semitones. Hold Shift while dragging for fine control |
 | Replay the intro | Click the HYPERTRANCE logo |
 | Turn the intro or its sound off, change the window size, tune the synth, set up MIDI and CPU use | **Options** |
 
-The lit ring around a knob shows its value. A second colour (violet) shows how far modulation can move it, and the brightest mark shows where it is now.
+### What the lights mean
+
+The lit ring around a knob shows its value. If something modulates the knob, a coloured band lies on the ring, from the lowest to the highest value it can reach, and a tag below names the source: **L1** to **L3** for the LFOs, **E1** to **E3** for the envelopes, **M1** to **M4** for the macros.
+
+While nothing plays, the band is dark and still: the knob is assigned. While a note sounds, light runs along the band from the knob's own setting to where the value is now, with a tail behind it and a second pointer on the cap: the knob is being moved. Every LFO and envelope has a colour of its own, the same on its window, its cables and the knobs it moves. Rest the mouse on an LFO or envelope and its knobs are framed. Rest it on a knob and the windows that move it are framed. **Options** has a quieter version.
+
+An oscillator or sampler that is switched off goes completely dark and says **OFF**. Click its display to switch it on. If it is on but nothing comes out, it stays lit and says why, for example **Level is 0**. Oscillator 2 can be off and still drive FM or Ring; then it says so.
+
+### Drawing LFO shapes
+
+Points, lines and curve handles can be dragged on the main page, right on the picture of the LFO. **Edit** opens the same drawing in a large editor with more tools. A standard shape becomes a drawing the first time you change it.
+
+| To do this | Do this |
+| --- | --- |
+| Add or remove a point | Double-click |
+| Move a point | Drag it. It snaps to the grid; hold Alt for free movement |
+| Bend a line | Drag the line |
+| Shape a curve exactly | Drag its two handles, each on its own |
+| Change how two points are joined | Select the first one, then **Line**, **Curve**, **Smooth** or **Hold**. With no point selected, this changes them all |
+| Draw a gate or a stepped pattern | **Paint steps**, then drag across. **Grid** sets how many steps |
+| Run once per note, like an envelope | **Once** |
+| Keep a shape for other sounds | Type a name and press **Save shape**. It then appears in the shape menu of every LFO |
+
+The shape is stored with the sound and the project.
+
+### Sampler
+
+The third sound source, next to the oscillators. Choose one of its own instruments from the menu, or drop audio files, a folder or an `.sfz` instrument on the waveform. It reads WAV, AIFF, FLAC and Ogg, and MP3 on Windows and Mac, where the system decodes it.
+
+- **One-shot** plays to the end, however briefly you press the key.
+- **Hold loop** repeats the part between the two violet markers until you let go. **X-fade** hides the seam.
+- **Granular** builds a texture from many short pieces. **Position** chooses where they come from, **Spray** how far they scatter, and **Scan** (in the editor) how fast the position travels.
+
+Drag the markers on the waveform to set the start, end and loop. Click anywhere else to move the starting position. The sampler has its own unison, apart from that of the oscillators.
+
+**Edit** opens the full sampler. At the bottom left is its **volume envelope**. It follows envelope 1, like the oscillators, until you drag a handle or a fader there; from then on the sampler has its own. In **One-shot** mode the release fades out the end of the sample, unless **Stop when the key is let go** is on.
+
+Its map shows which sample answers to which keys and velocities: drag the edges or the middle of a block, and the marker on the keys for the root. Several files dropped at once are spread around the notes in their names, such as `Piano C3.wav`. Files without a note get a key each from C3 up. Files with the same note become velocity layers. On the large waveform, the mouse wheel zooms.
+
+Samples are copied into the project up to 24 MB. Above that, the project remembers where the files are, and the zone says so if one is missing. **Options > Oscillators** changes this.
+
+Eleven of its settings are modulation targets, under **LFO 3 and sampler** in the menus and in the last column of the patch bay.
 
 ### The computer keyboard
 
@@ -94,9 +137,11 @@ There are seventeen kinds of distortion. The knobs change with the kind. All are
 
 **Options** opens a window of its own. Each group says where its settings are kept: on this computer, with the sound, or with the project. **Starting sound** makes the present sound the one that Init and every new instance begin with.
 
-### Projects and presets from versions 1 to 7
+### Projects and presets from versions 1 to 10
 
-They sound exactly as before. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets saved with version 8 cannot be read correctly by version 7 if they use anything new.
+They sound exactly as before. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets saved with version 10 or 11 cannot be read correctly by older versions if they use anything new.
+
+Two things to know. Old projects open with the sequencer on **Continue**, which is how it always worked; new instances start on **Retrigger**. And the sequencer now has up to 64 steps instead of 32: if your DAW automates **Steps** itself, set that automation again.
 
 ### The Matrix tab
 
@@ -121,26 +166,52 @@ The router also sits on the **Oscillators** tab. It shows routes 1 to 10, and a 
 
 Cables and router columns are two views of the same 16 routes, so a change in one shows in the other. The light moving along a cable is the real output of its source.
 
-### Sounds and sequences
+### Sequencer
 
-A patch is only a sound. Loading, saving, randomising or resetting one never touches the sequencer, so a pattern keeps playing while you try sounds.
+It plays while you hold a key, and follows the host's tempo. **Latch** keeps it running after you let go. The switch in its title turns it on. Off, the page is dark, says **OFF**, and its notes cannot be edited; the pattern is kept. On but waiting for a key, it is lit and the lamp says **On. Hold a key to play**.
+
+**A new note** decides what happens when you press a key while the pattern runs. **Continue** goes on from where the song is. **Retrigger** starts at step 1 with every new note. The keys of one chord count as one note.
 
 | To do this | Do this |
 | --- | --- |
-| Load or save a sequence | **Sequencer** tab, **Pattern presets** |
-| Load the sequence written for a patch | Select the patch in the browser and press **Load its pattern**. Every Arp patch has one |
-| Use a sequence stored in a patch you saved with an older version | The same button. The old file still holds it |
-| Keep both together | Save your project. The host stores the sound and the sequence |
+| Add a note | Click an empty place |
+| Hear a note | Click it. While you drag it up or down you hear each pitch it passes. **Hear notes** switches this off |
+| Move a note | Drag it, up and down or to another step |
+| Make it longer or shorter | Drag its right end. It snaps to quarter steps; hold Alt for any length |
+| Erase | Right-click a note, or hold the right button and drag across several |
+| See the other pitches | Mouse wheel, or the scroll bar. There are 64, from 32 semitones below the key you hold to 31 above |
+| Zoom in or out along the steps | Ctrl (or Cmd) and the mouse wheel. The step under the mouse stays there |
+| Move along while zoomed in | Shift and the wheel, or drag the thin bar under the notes |
+| Use more steps | **Steps**, up to 64 |
+| Step through the saved patterns | The arrows beside the pattern's name. The name opens the list |
+| Save | **Save**. Beside the name it says **Saved**, **Edited, not saved** or **Not saved** |
+
+**Pattern data** shows the same steps as tracker rows. Click a row number to switch the step, drag a value up or down to change it, and double-click to reset it.
+
+### Sounds and sequences
+
+A sound can have a sequence of its own. Such sounds have a small mark in the browser; all Arp sounds are among them.
+
+- Loading a sound that has a sequence loads both.
+- Going from there to a sound without one empties the sequencer.
+- A pattern you are working on that belongs to no sound stays while you try sounds without a sequence.
+- Saving a sound saves the sequence with it. **With its MIDI sequence** in the browser switches that off. **Keep with sound** on the Sequencer page puts the present sequence into a sound you saved before.
+
+Undo brings back the sound and the sequence together.
+
+### Arranging presets
+
+Right-click a preset for **Rename**, **Delete** and **Move to**, and a category for **New**, **Rename** and **Delete**. Drag a preset up or down to change the order, or onto a category to move it there. This works for the built-in presets too: their files are never changed, only where they are shown, and **Move back** returns them. Built-in presets and categories cannot be renamed or deleted. Deleting a category of yours deletes no presets; they return to where they came from.
+
+The arrangement is kept in `Presets/Organisation.xml` and is the same in every project.
 
 ### Percussion
 
-The **Percussion** category holds kicks, snares, claps, hi-hats, and toms and perc, all made by the synth engine. Middle C (C4 on the on-screen keyboard) plays each one as designed, and other keys retune it. They are one-shots, so a short note plays the whole hit. Macro 1 sets the tone, Macro 2 the reverb on sounds that use it, Macro 3 the grit and Macro 4 the tuning.
+The **Percussion** category holds kicks, techno kicks, hard kicks, snares, claps, hi-hats, and toms and perc, all made by the synth engine. Middle C (C4 on the on-screen keyboard) plays each one as designed, and other keys retune it. They are one-shots, so a short note plays the whole hit. Macro 1 sets the tone, Macro 2 the reverb on sounds that use it, Macro 3 the grit and Macro 4 the tuning.
+
+The kicks added in version 10 use the macros differently: Macro 1 is the click, Macro 2 the depth of the drop, Macro 3 the drive and Macro 4 the tuning. To build your own, start from one of them. Oscillator 1 is the body and envelope 3 its pitch drop, envelope 2 makes the click, and the sampler can add an attack from **Kick attacks** in its presets. In the rack, a first distortion is followed by an EQ that takes the low end down and lifts part of the middle, a second distortion, and an EQ that puts the low end back. The middle EQ decides most of the character of a hard kick. **Notes taking over a voice > Start fresh**, in **Options > Voices**, makes every hit begin the same.
 
 The **Drums** patterns are made for one drum each. Use one instance of the plugin per drum, or drag the pattern to a track in your DAW.
-
-In the sequencer, **Pattern data** shows the same steps as tracker rows. Click a row number to switch the step, drag a value up or down to change it, and double-click to reset it.
-
-The sequencer and arpeggiator play while you hold a key, and follow the host's tempo and position. Turn on **Latch** to keep them running after you let go.
 
 The intro plays once per DAW session by default. Its sound comes from the plugin's own output, so it stays silent while the transport is running and in offline renders.
 
@@ -157,16 +228,18 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/Params.h` | Every parameter: ID, name, range, default |
 | `Source/FxSpec.h` | Every effect and its controls, and the kinds of distortion |
 | `Source/Prefs.*` | Settings of this computer, shared by all instances |
-| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `Effects.*` the rack |
+| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `Effects.*` the rack, `Sampler.*` the sampler, `LfoShape.h` the drawn shapes |
+| `Source/Samples.*` | Reading sample files, spreading them over the keys, storing them, and the instruments made by the synth |
 | `Source/PluginProcessor.*` | Host connection, saved state, undo, MIDI learn |
 | `Source/ui/HostKeys.*` | Gives the computer keyboard back to the DAW |
 | `Source/Routing.*` | Connecting, moving and removing modulation routes. Every view uses it |
 | `Source/Presets.*`, `FactoryPresets.h` | Preset files, the built-in sounds and the built-in patterns |
+| `Source/Organiser.*` | Your categories and the order of presets |
 | `Source/IntroSound.*` | Intro sound effects, generated in code |
-| `Source/ui/` | Interface, one file per tab. `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
+| `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*` `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
 | `Assets/` | Fonts and rendered artwork embedded in the plugin |
 | `Artwork/` | Scripts that made them: `make_font.py` (bitmap font), `render.py` and `finish.py` (chrome artwork, needs Blender's `bpy` module). Not needed to build |
-| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings |
+| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` what version 11 changed |
 
 To add a parameter, add a field and one line in `Params.h`. It then appears in the host, presets and undo automatically.
 

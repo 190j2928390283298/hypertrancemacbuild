@@ -19,18 +19,26 @@ struct Patch
     struct Adsr { float a, d, s, r; } env1, env2;
     struct { float delay, a, hold, d, s, r, loop; } env3;
     float velAmp;
-    struct Lfo { float shape, rate, sync, div, retrig, delay; } lfo[3];
+    struct Lfo { float shape, rate, sync, div, retrig, delay, phase, mode; } lfo[3];
     float macro[4];
     struct Slot { float src, via, dst, amt, pol; } mat[kNumMatrix];
-    float volume, voiceMode, polyphony, glide, bend, quality;
+    float volume, voiceMode, polyphony, glide, bend, bendDown, quality;       // bendDown: below 0 it is the same as up
 
     float homeOn[kNumFx], home[kNumFx][kFxControls];                    // the effects each unit started with, in real units
     struct Unit { float type, on, c[kFxControls]; } unit[kNumFx];        // type: 0 empty, 1 + FxId. on and c (0..1) belong to any other effect in the unit
 
     struct { float on, x, y, amount, mix, tune, track, feedback, drive, body, tone, spread, motion, rate, sync, div, orbit, out, place; } core;
-    struct { float steal, alloc, priority, uniCurve, uniStereo, glideMode, glideType, noiseWidth; } voicing;
+    struct { float steal, alloc, priority, uniCurve, uniStereo, glideMode, glideType, noiseWidth, fresh; } voicing;      // fresh: a note that takes over a sounding voice starts from silence
 
-    struct { float mode, rate, steps, swing, dir, octaves, transpose, key, scale, latch, gate; } seq;
+    struct Smp                                                          // the sampler; see dsp/Sampler.h
+    {
+        float on, mode, level, pan, oct, semi, fine, track, pos, start, end, loopFrom, loopTo, xfade, pingpong, reverse, tail, route, layer;
+        float uni, detune, spread, blend, uPos, uPitch;
+        float size, dens, sync, div, spray, grainPitch, grainPan, jitter, window, speed, dir;
+        float env, letGo; Adsr amp;                                      // env: 0 follows envelope 1, 1 has an envelope of its own. letGo: a one-shot stops with the key
+    } smp;
+
+    struct { float mode, rate, steps, swing, dir, octaves, transpose, key, scale, latch, gate, retrig; } seq;
 };
 
 namespace choices
@@ -38,7 +46,8 @@ namespace choices
     inline juce::StringArray tables()   { return { "Saw", "Square", "Triangle", "Sine", "PWM", "Sine to Saw", "Vowel", "Sync Sweep", "Hyper", "FM Bell", "Acid", "User" }; }
     constexpr int kUserTable = 11;
     inline juce::StringArray filters()  { return { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Ladder 24" }; }
-    inline juce::StringArray lfoShapes(){ return { "Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Drift" }; }
+    inline juce::StringArray lfoShapes(){ return { "Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Drift",
+                                                         "Pulse", "Curve up", "Curve down", "Stairs up", "Stairs down", "Trapezoid", "Swell", "Bounce", "Pump", "Drawn" }; }
     inline double divisionBeats (int i)
     {
         static const double b[] = { 16, 8, 4, 2, 1, 0.5, 1.0 / 3, 0.75, 0.25, 1.0 / 6, 0.125 };
@@ -57,6 +66,7 @@ namespace choices
                  "Dist drive", "FX cutoff", "Delay mix", "Reverb mix", "Width" };
         for (const char* what : { " main", " mix" }) for (int i = 0; i < kNumFx; ++i) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + i)) + what);
         d.addArray ({ "Core X", "Core Y", "Core amount", "Core tune" });
+        d.addArray ({ "LFO 3 rate", "Smp level", "Smp pan", "Smp pitch", "Smp pos", "Smp size", "Smp density", "Smp spray", "Smp random", "Smp detune", "Smp spread", "Smp scan" });
         return d;
     }
 }
@@ -74,7 +84,8 @@ inline float applyPolarity (float value, int source, int polarity)
 enum Dest { dOff, dPitch, dPitch1, dPitch2, dPos1, dPos2, dLvl1, dLvl2, dPan1, dPan2, dDetune, dDetune1, dDetune2,
             dFm, dRing, dSub, dNoise, dCut1, dCut2, dCut12, dRes1, dRes2, dDrive1, dAmp, dPan, dLfo1, dLfo2,
             dDist, dFxCut, dDelayMix, dRevMix, dWidth,        // these five move every effect of their kind
-            dFxMain, dFxMix = dFxMain + 10, dCoreX = dFxMix + 10, dCoreY, dCoreAmt, dCoreTune, kNumDests };      // dFxMain + 0 is unit A
+            dFxMain, dFxMix = dFxMain + 10, dCoreX = dFxMix + 10, dCoreY, dCoreAmt, dCoreTune,
+            dLfo3, dSmpLevel, dSmpPan, dSmpPitch, dSmpPlace, dSmpSize, dSmpDens, dSmpSpray, dSmpGrainPitch, dSmpDetune, dSmpSpread, dSmpSpeed, kNumDests };      // dFxMain + 0 is unit A
 
 struct ParamDef
 {
@@ -210,7 +221,7 @@ void forEachParam (Patch& p, F&& f)
 
     ch ("seq_mode", "Sequencer Mode", p.seq.mode, { "Off", "Sequencer", "Arpeggiator" }, 0);
     ch ("seq_rate", "Sequencer Rate", p.seq.rate, { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" }, 3);
-    in ("seq_steps", "Sequencer Steps", p.seq.steps, 1, 32, 16);
+    in ("seq_steps", "Sequencer Steps", p.seq.steps, 1, 64, 16);
     fl ("seq_swing", "Swing", p.seq.swing, 0, 1, 0);
     ch ("seq_dir", "Direction", p.seq.dir, { "Up", "Down", "Up/Down", "Random", "As played" }, 0);
     in ("seq_oct", "Octave range", p.seq.octaves, 1, 4, 1);
@@ -267,5 +278,60 @@ void forEachParam (Patch& p, F&& f)
     ch ("glide_type", "Glide type", p.voicing.glideType, { "Same time", "Same speed" }, 0);
     for (int i = 0; i < 2; ++i) fl ("o" + S (i + 1) + "_track", "Osc " + S (i + 1) + " Key tracking", p.osc[i].track, 0, 1, 1);
     fl ("noise_width", "Noise width", p.voicing.noiseWidth, 0, 1, 0);
+
+    // Version 9: drawn LFO shapes and the sampler
+    version = 4;
+    for (int i = 0; i < 3; ++i)
+    {
+        const S k = "l" + S (i + 1) + "_", n = "LFO " + S (i + 1) + " ";
+        fl (k + "phase", n + "Phase", p.lfo[i].phase, 0, 1, 0);
+        ch (k + "mode", n + "Mode", p.lfo[i].mode, { "Loop", "Once", "Back and forth" }, 0);
+    }
+    auto& q = p.smp;
+    bo ("smp_on", "Sampler On", q.on, false);
+    ch ("smp_mode", "Sampler Mode", q.mode, { "One-shot", "Hold loop", "Granular" }, 0);
+    fl ("smp_level", "Sampler Level", q.level, 0, 1, 0.8f);
+    fl ("smp_pan", "Sampler Pan", q.pan, -1, 1, 0);
+    in ("smp_oct", "Sampler Octave", q.oct, -4, 4, 0);
+    in ("smp_semi", "Sampler Semitone", q.semi, -12, 12, 0);
+    fl ("smp_fine", "Sampler Fine", q.fine, -100, 100, 0);
+    fl ("smp_track", "Sampler Key tracking", q.track, 0, 1, 1);
+    fl ("smp_pos", "Sampler Position", q.pos, 0, 1, 0);
+    fl ("smp_start", "Sampler Start", q.start, 0, 1, 0);
+    fl ("smp_end", "Sampler End", q.end, 0, 1, 1);
+    fl ("smp_loop_from", "Sampler Loop start", q.loopFrom, 0, 1, 0);
+    fl ("smp_loop_to", "Sampler Loop end", q.loopTo, 0, 1, 1);
+    fl ("smp_xfade", "Sampler Loop crossfade", q.xfade, 0, 1, 0.3f);
+    bo ("smp_pingpong", "Sampler Loop back and forth", q.pingpong, false);
+    bo ("smp_reverse", "Sampler Reverse", q.reverse, false);
+    ch ("smp_tail", "Sampler Loop on release", q.tail, { "Keep looping", "Play to the end" }, 0);
+    ch ("smp_route", "Sampler Output", q.route, { "Through the filters", "Past the filters" }, 0);
+    ch ("smp_layer", "Sampler Overlapping zones", q.layer, { "Play all", "Take turns", "Random" }, 0);
+    in ("smp_uni", "Sampler Unison", q.uni, 1, 8, 1);
+    fl ("smp_detune", "Sampler Unison detune", q.detune, 0, 1, 0.3f);
+    fl ("smp_spread", "Sampler Unison spread", q.spread, 0, 1, 0.7f);
+    fl ("smp_blend", "Sampler Unison blend", q.blend, 0, 1, 0.75f);
+    fl ("smp_uni_pos", "Sampler Unison position", q.uPos, 0, 1, 0);
+    fl ("smp_uni_pitch", "Sampler Unison pitch variation", q.uPitch, 0, 1, 0);
+    fl ("smp_size", "Sampler Grain size", q.size, 5, 500, 90, 80);
+    fl ("smp_dens", "Sampler Grain density", q.dens, 0.5f, 200, 25, 20);
+    bo ("smp_sync", "Sampler Grain sync", q.sync, false);
+    ch ("smp_div", "Sampler Grain division", q.div, choices::divisions(), 8);
+    fl ("smp_spray", "Sampler Spray", q.spray, 0, 1, 0.15f);
+    fl ("smp_grain_pitch", "Sampler Grain pitch variation", q.grainPitch, 0, 1, 0);
+    fl ("smp_grain_pan", "Sampler Grain pan variation", q.grainPan, 0, 1, 0.3f);
+    fl ("smp_jitter", "Sampler Grain timing variation", q.jitter, 0, 1, 0.2f);
+    ch ("smp_window", "Sampler Grain shape", q.window, { "Hann", "Triangle", "Flat top", "Strike", "Swell" }, 0);
+    fl ("smp_speed", "Sampler Scan speed", q.speed, -2, 2, 1);
+    ch ("smp_dir", "Sampler Grain direction", q.dir, { "Forward", "Backward", "Either" }, 0);
+
+    // Version 10: how the sequencer answers to new notes, the pitch wheel's way down, and the sampler's own envelope
+    version = 5;
+    ch ("seq_retrig", "Sequencer New note", p.seq.retrig, { "Continue", "Retrigger" }, 1);
+    in ("bend_down", "Bend range down", p.bendDown, -1, 24, -1);
+    ch ("smp_env", "Sampler Envelope", q.env, { "Follows envelope 1", "Its own" }, 0);
+    adsr ("smp_", "Sampler Envelope ", q.amp, 0.001f, 0.4f, 1.0f, 0.15f);
+    bo ("smp_let_go", "Sampler One-shot stops with the key", q.letGo, false);
+    ch ("voice_fresh", "Notes taking over a voice", p.voicing.fresh, { "Carry on", "Start fresh" }, 0);
 }
 } // namespace ht

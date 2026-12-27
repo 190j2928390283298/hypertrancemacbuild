@@ -10,31 +10,32 @@ static void panel (juce::Graphics& g, juce::Rectangle<float> r, const juce::Stri
 // ---------------------------------------------------------------- Browser
 Browser::Browser (Ui& u, Kind k, const juce::String& un, std::function<void()> fn)
     : ui (u), kind (k), unit (un), close (std::move (fn)),
-      save ("Save", k == Kind::Patch ? "Save this sound under this name. The sequencer pattern is saved on its own, from the Sequencer tab."
+      save ("Save", k == Kind::Patch ? "Save this sound under this name. Its MIDI sequence is saved with it if the box below is ticked, and comes back when you load it."
                                     : "Save the current settings under this name. An existing user preset with the same name is replaced.", [this]
       {
-          const auto r = ui.bank.save (kind, name.getText(), categoryBox.getText(), tags.getText(), unit);
+          const auto r = ui.bank.save (kind, name.getText(), categoryBox.getText(), tags.getText(), unit, withSequence.getToggleState());
           const auto n = name.getText();
           refresh(); say (r, "Saved " + n + ".");
       }),
       rename ("Rename", "Rename the selected user preset to the name above.", [this]
       {
-          if (const auto* s = selected()) { const auto r = ui.bank.rename (*s, name.getText()); refresh(); say (r, "Renamed."); }
+          if (const auto* s = selected()) { const auto r = ui.bank.rename (kind, *s, name.getText(), unit); refresh(); say (r, "Renamed."); }
       }),
       remove ("Delete", "Move the selected user preset to the bin.", [this]
       {
           const auto* s = selected();
           if (s == nullptr) return;
           if (! confirmDelete) { confirmDelete = true; remove.setButtonText ("Confirm delete"); return; }
-          const bool ok = ui.bank.remove (*s);
+          const bool ok = ui.bank.remove (kind, *s, unit);
           refresh(); say (ok ? juce::Result::ok() : juce::Result::fail ("Could not delete that file."), "Deleted.");
       }),
-      pattern ("Load its pattern", "This sound has a sequence written for it. Your own sequence stays until you press this. Undo brings it back.", [this]
+      pattern ("Restore its sequence", "Load the sequence of this sound again, as it was saved. Undo brings your changes back.", [this]
       {
-          if (const auto* s = selected()) say (ui.bank.loadPattern (*s) ? juce::Result::ok() : juce::Result::fail ("That pattern could not be loaded."), "Pattern loaded. Hold a key to play it.");
+          if (const auto* s = selected()) say (ui.bank.loadPattern (*s) ? juce::Result::ok() : juce::Result::fail ("That sequence could not be loaded."), "Sequence loaded. Hold a key to play it.");
       }),
       folder ("Open folder", "Show your preset files, for backing up or sharing.", [this] { auto f = PresetBank::folder (kind, unit); f.createDirectory(); f.revealToUser(); }),
-      done ("Done", "Close the browser and keep this preset.", [this] { close(); })
+      done ("Done", "Close the browser and keep this preset.", [this] { close(); }),
+      newCategory ("+ New category", "Make a category of your own. Drag presets onto it to fill it.", [this] { nameCategory ({}); })
 {
     for (auto* e : { &search, &name, &categoryBox, &tags }) { addAndMakeVisible (e); e->setFont (text (10, true)); e->setIndents (7, juce::roundToInt ((24 - text (10, true).getHeight()) * 0.5f)); }
     search.setTextToShowWhenEmpty ("Search names and tags", theme::faint);
@@ -44,7 +45,11 @@ Browser::Browser (Ui& u, Kind k, const juce::String& un, std::function<void()> f
     if (kind == Kind::Patch) { name.setText (ui.proc.presetName, false); name.applyColourToAllText (theme::hot, false); }
     list.setRowHeight (18); list.getViewport()->setScrollBarThickness (14);
     addAndMakeVisible (list); list.addMouseListener (&watch, true);
-    for (auto* b : { &save, &rename, &remove, &folder, &done }) addAndMakeVisible (b);
+    for (auto* b : { &save, &rename, &remove, &folder, &done, &newCategory }) addAndMakeVisible (b);
+    side.setViewedComponent (&sideList, false); side.setScrollBarsShown (true, false); side.setScrollBarThickness (10); addAndMakeVisible (side);
+    withSequence.setTooltip ("Ticked, the pattern in the sequencer is stored in the preset and loads with it."); withSequence.setMouseClickGrabsKeyboardFocus (false); withSequence.setWantsKeyboardFocus (false);
+    if (kind == Kind::Patch) { addAndMakeVisible (withSequence); const bool any = ! ui.proc.sequenceEmpty(); withSequence.setToggleState (any, juce::dontSendNotification); withSequence.setEnabled (any); if (! any) withSequence.setTooltip ("There are no notes in the sequencer."); }
+    addChildComponent (above); above.setAlwaysOnTop (true);
     addChildComponent (pattern);
     setWantsKeyboardFocus (true);
     refresh();
@@ -53,30 +58,25 @@ Browser::Browser (Ui& u, Kind k, const juce::String& un, std::function<void()> f
 void Browser::refresh()
 {
     all = ui.bank.list (kind, unit);
-    categories = { "All", "Favourites", "User" };
-    for (const auto& p : all)
-    {
-        const auto parent = p.category.upToFirstOccurrenceOf ("/", false, false);
-        categories.addIfNotAlreadyThere (parent);
-        if (parent != p.category && ! categories.contains (p.category))              // keep each group's members together below it
-        {
-            int at = categories.indexOf (parent) + 1;
-            while (at < categories.size() && categories[at].startsWith (parent + "/")) ++at;
-            categories.insert (at, p.category);
-        }
-    }
+    categories = { "All", "Favourites", "User" }; categories.addArray (ui.bank.categories (kind, unit));
     categoryButtons.clear();
-    for (const auto& c : categories)
+    for (const auto& k : categories)
     {
-        auto* b = categoryButtons.add (new juce::TextButton (c.fromLastOccurrenceOf ("/", false, false)));
-        b->setComponentID (c);
-        b->setClickingTogglesState (false); b->setWantsKeyboardFocus (false);
-        b->onClick = [this, c] { category = c; filter(); };
-        addAndMakeVisible (b);
+        const bool mine = categories.indexOf (k) > 2 && ! PresetBank::isFactoryCategory (kind, k, unit);
+        auto* b = categoryButtons.add (new Category (*this, k, k.fromLastOccurrenceOf ("/", false, false), mine));
+        b->onClick = [this, k] { closeBox(); category = k; filter(); };
+        b->setTooltip (mine ? "A category of your own. Drop presets here, or right-click to rename or delete it." : categories.indexOf (k) > 2 ? "Drop presets here to move them." : juce::String());
+        sideList.addAndMakeVisible (b);
     }
     if (! categories.contains (category)) category = "All";
     filter();
     resized();
+}
+void Browser::layoutSide()
+{
+    const int w = side.getMaximumVisibleWidth(); int y = 0; bool mine = false;
+    for (auto* b : categoryButtons) { if (b->own && ! mine) { mine = true; y += 8; } const bool inner = b->getComponentID().containsChar ('/') && ! b->own; b->setBounds (inner ? 14 : 0, y, w - (inner ? 14 : 0), 22); y += 22; }
+    sideList.setSize (w, y);
 }
 
 void Browser::filter()
@@ -91,6 +91,7 @@ void Browser::filter()
         for (const auto& w : words) ok = ok && hay.containsIgnoreCase (w);
         if (ok) shown.push_back (p);
     }
+    shown = ui.bank.arranged (kind, category, std::move (shown), unit);
     for (auto* b : categoryButtons) b->setToggleState (b->getComponentID() == category, juce::dontSendNotification);
     lights.clear(); hovered = -1;                                                        // other sounds on the same rows
     const juce::ScopedValueSetter<bool> quiet (loading, true);
@@ -106,7 +107,7 @@ void Browser::selectedRowsChanged (int)
     const auto* s = selected();
     confirmDelete = false; remove.setButtonText ("Delete");
     rename.setEnabled (s != nullptr && ! s->isFactory()); remove.setEnabled (s != nullptr && ! s->isFactory());
-    pattern.setVisible (kind == Kind::Patch && s != nullptr && ui.bank.hasPattern (*s));
+    pattern.setVisible (kind == Kind::Patch && s != nullptr && s->name == ui.proc.presetName && ui.bank.hasPattern (*s));
     if (s == nullptr || loading) return;
     if (kind == Kind::Patch && ui.replacing) { ui.replacing ([safe = juce::Component::SafePointer<Browser> (this)] { if (safe != nullptr) safe->take(); }); return; }
     take();
@@ -114,14 +115,180 @@ void Browser::selectedRowsChanged (int)
 void Browser::take()
 {
     const auto* s = selected(); if (s == nullptr) return;
-    ui.bank.load (kind, *s, unit); if (kind == Kind::Core) ui.proc.setValue ("core_on", 1);
+    ui.bank.load (kind, *s, unit); if (kind == Kind::Core) ui.proc.setValue ("core_on", 1); if (kind == Kind::Sampler) ui.proc.setValue ("smp_on", 1);
+    if (kind == Kind::Patch) { const bool any = ! ui.proc.sequenceEmpty(); withSequence.setEnabled (any); withSequence.setToggleState (any, juce::dontSendNotification); pattern.setVisible (ui.bank.hasPattern (*s)); }
     name.setText (s->name, false); categoryBox.setText (s->category, false); tags.setText (s->tags.joinIntoString (", "), false);
     status = {}; repaint();
 }
-void Browser::listBoxItemClicked (int row, const juce::MouseEvent& e)
+// ----------------------------------------------------- Rows and categories
+juce::Component* Browser::refreshComponentForRow (int row, bool, juce::Component* old)
 {
-    if (e.x < 34 && row < (int) shown.size()) { ui.bank.toggleFavourite (kind, shown[(size_t) row].name); list.repaintRow (row); }
+    if (row >= (int) shown.size()) { delete old; return nullptr; }
+    auto* r = dynamic_cast<Row*> (old); if (r == nullptr) { delete old; r = new Row (*this); }
+    r->row = row; r->setMouseCursor (juce::MouseCursor::NormalCursor); return r;
 }
+void Browser::Row::mouseDown (const juce::MouseEvent& e)
+{
+    dragging = false; b.closeBox();
+    if (e.mods.isPopupMenu()) { const auto key = b.shown[(size_t) row].key(); ContextMenu::rightClick (*this, e, b.presetMenu (row), key.hashCode64(), e.getPosition()); }
+}
+void Browser::Row::mouseDrag (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu() || (! dragging && e.getDistanceFromDragStart() < 6)) return;
+    if (! dragging) { dragging = true; b.held = row; }
+    if (b.held >= 0) b.drag (b.held, e.getEventRelativeTo (&b).position);
+}
+void Browser::Row::mouseUp (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) return;
+    if (std::exchange (dragging, false)) { b.drop(); return; }
+    if (! getLocalBounds().contains (e.getPosition()) || row >= (int) b.shown.size()) return;
+    if (e.x < 34) { b.ui.bank.toggleFavourite (b.kind, b.shown[(size_t) row].name); b.list.repaintRow (row); return; }
+    b.choose (row);
+}
+void Browser::choose (int row) { if (list.isShowing()) list.grabKeyboardFocus(); list.selectRow (row); }
+void Browser::Category::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    TextButton::paintButton (g, over, down);
+    if (own) { g.setColour (ice); g.fillRect (3.0f, 5.0f, 2.0f, (float) getHeight() - 10); }
+}
+
+juce::PopupMenu Browser::presetMenu (int row)
+{
+    const auto p = shown[(size_t) row]; juce::PopupMenu m, to; auto safe = juce::Component::SafePointer<Browser> (this);
+    auto find = [safe, key = p.key()] { if (safe != nullptr) for (int i = 0; i < (int) safe->shown.size(); ++i) if (safe->shown[(size_t) i].key() == key) return i; return -1; };
+    m.addSectionHeader (p.name + (p.isFactory() ? "  (factory)" : ""));
+    m.addItem ("Rename...", ! p.isFactory(), false, [safe, find] { if (const int i = find(); i >= 0) safe->renamePreset (i); });
+    m.addItem ("Delete...", ! p.isFactory(), false, [safe, find] { if (const int i = find(); i >= 0) safe->deletePreset (i); });
+    m.addSeparator();
+    for (const auto& k : categories) if (k != "All" && k != "Favourites" && k != "User") to.addItem (k.replace ("/", " > "), true, k == p.category, [safe, p, k] { if (safe != nullptr) { const auto r = safe->ui.bank.move (safe->kind, p, k, safe->unit); safe->refresh(); safe->say (r, "Moved " + p.name + " to " + k + "."); } });
+    m.addSubMenu ("Move to", to);
+    if (p.category != p.home) m.addItem ("Move back to " + p.home, [safe, p] { if (safe != nullptr) { const auto r = safe->ui.bank.move (safe->kind, p, p.home, safe->unit); safe->refresh(); safe->say (r, "Moved back."); } });
+    m.addItem (ui.bank.isFavourite (kind, p.name) ? "Remove from favourites" : "Add to favourites", [safe, p] { if (safe != nullptr) { safe->ui.bank.toggleFavourite (safe->kind, p.name); safe->filter(); } });
+    return m;
+}
+void Browser::categoryMenu (Category& b, const juce::MouseEvent& e)
+{
+    const auto id = b.getComponentID(); juce::PopupMenu m; auto safe = juce::Component::SafePointer<Browser> (this); const bool special = categories.indexOf (id) < 3;
+    m.addSectionHeader (id.replace ("/", " > ") + (b.own ? "" : special ? "" : "  (factory)"));
+    m.addItem ("New category...", [safe] { if (safe != nullptr) safe->nameCategory ({}); });
+    m.addItem ("Rename category...", b.own, false, [safe, id] { if (safe != nullptr) safe->nameCategory (id); });
+    m.addItem ("Delete category...", b.own, false, [safe, id] { if (safe != nullptr) safe->deleteCategory (id); });
+    if (ui.bank.hasOrder (kind, id, unit)) { m.addSeparator(); m.addItem ("Undo my order", [safe, id] { if (safe != nullptr) { safe->ui.bank.setOrder (safe->kind, id, {}, safe->unit); safe->refresh(); } }); }
+    ContextMenu::rightClick (b, e, m, 0, e.getPosition());
+}
+// A small text box where the name stands. Return keeps the new name if it is a possible one, Escape leaves the old.
+void Browser::writeIn (juce::Rectangle<int> area, const juce::String& text_, std::function<juce::Result (const juce::String&)> keep)
+{
+    box = std::make_unique<juce::TextEditor>(); addAndMakeVisible (*box); box->setFont (text (10, true)); box->setIndents (5, 3); box->setBounds (area); box->setText (text_, false); box->selectAll(); if (isShowing()) box->grabKeyboardFocus();
+    box->onReturnKey = [this, keep] { const auto r = keep (box->getText().trim()); if (r.wasOk()) closeBox(); else say (r, {}); };
+    box->onEscapeKey = [this] { closeBox(); };
+    box->onFocusLost = [this] { if (! juce::Component::isCurrentlyBlockedByAnotherModalComponent()) closeBox(); };
+}
+void Browser::closeBox() { if (box == nullptr) return; box->onFocusLost = nullptr; box->setVisible (false); juce::MessageManager::callAsync ([old = std::shared_ptr<juce::TextEditor> (box.release())] {}); if (isShowing()) list.grabKeyboardFocus(); }
+void Browser::renamePreset (int row)
+{
+    const auto p = shown[(size_t) row]; if (p.isFactory()) return;
+    list.scrollToEnsureRowIsOnscreen (row); writeIn (rowBounds (row).withTrimmedLeft (52).withWidth (200), p.name, [this, p] (const juce::String& n) { const auto r = ui.bank.rename (kind, p, n, unit); if (r.wasOk()) { refresh(); say (r, "Renamed to " + n + "."); } return r; });
+}
+void Browser::deletePreset (int row)
+{
+    const auto p = shown[(size_t) row]; if (p.isFactory()) return;
+    ui.confirm ("Delete this preset?", p.name + " will go to your computer's bin.", "Delete", [safe = juce::Component::SafePointer<Browser> (this), p] { if (safe == nullptr) return; const bool ok = safe->ui.bank.remove (safe->kind, p, safe->unit); safe->refresh(); safe->say (ok ? juce::Result::ok() : juce::Result::fail ("Could not delete that file."), "Deleted " + p.name + "."); });
+}
+void Browser::nameCategory (const juce::String& old)
+{
+    auto area = getLocalArea (&newCategory, newCategory.getLocalBounds()); if (old.isNotEmpty()) if (auto* b = categoryButton (old)) { side.setViewPosition (0, juce::jlimit (0, juce::jmax (0, sideList.getHeight() - side.getHeight()), b->getY() - side.getHeight() / 2)); area = getLocalArea (b, b->getLocalBounds()); }
+    writeIn (area, old, [this, old] (const juce::String& n)
+    {
+        const auto r = old.isEmpty() ? ui.bank.addCategory (kind, n, unit) : ui.bank.renameCategory (kind, old, n, unit);
+        if (r.wasOk()) { if (category == old || old.isEmpty()) category = n; refresh(); say (r, old.isEmpty() ? "Made " + n + ". Drag presets onto it." : "Renamed to " + n + "."); if (auto* b = categoryButton (n)) side.setViewPosition (0, b->getY()); } return r;
+    });
+}
+void Browser::deleteCategory (const juce::String& id)
+{
+    int n = 0, mine = 0; for (const auto& p : all) if (p.category == id) { ++n; if (! p.isFactory()) ++mine; }
+    const auto where = n == 0 ? juce::String ("It is empty.") : mine == n ? "Its " + juce::String (n) + (n == 1 ? " preset moves" : " presets move") + " to User." : mine == 0 ? "Its " + juce::String (n) + (n == 1 ? " preset goes" : " presets go") + " back to where they were." : juce::String (mine) + " of your presets move to User, the factory's go back to where they were.";
+    ui.confirm ("Delete " + id + "?", where + " No preset is deleted.", "Delete category", [safe = juce::Component::SafePointer<Browser> (this), id] { if (safe == nullptr) return; const auto r = safe->ui.bank.removeCategory (safe->kind, id, safe->unit); if (safe->category == id) safe->category = "All"; safe->refresh(); safe->say (r, "Deleted " + id + ". Its presets are safe."); });
+}
+
+// ------------------------------------------------------------ Drag and drop
+Browser::Landing Browser::landingAt (juce::Point<float> p) const
+{
+    Landing l; if (held < 0 || held >= (int) shown.size()) return l;
+    const auto& mine = shown[(size_t) held];
+    if (side.getBounds().toFloat().contains (p))
+    {
+        for (auto* b : categoryButtons)
+        {
+            if (! getLocalArea (b, b->getLocalBounds()).toFloat().contains (p)) continue;
+            const auto id = b->getComponentID(); l.what = Landing::category; l.id = id;
+            if (id == "All") l.message = "Everything is in All already";
+            else if (id == "Favourites") { l.allowed = ! ui.bank.isFavourite (kind, mine.name); l.message = l.allowed ? "Add to favourites" : "Already a favourite"; }
+            else if (id == "User" && mine.isFactory()) l.message = "User is for your own presets";
+            else { l.allowed = mine.category != id; l.message = l.allowed ? "Move to " + b->getButtonText() : "It is here already"; }
+        }
+        return l;
+    }
+    const auto area = list.getBounds().toFloat(); if (! area.expanded (0, 6).contains (p)) return l;
+    const float y = p.y - area.getY() + (float) list.getViewport()->getViewPositionY(); l.what = Landing::between; l.at = juce::jlimit (0, (int) shown.size(), juce::roundToInt (y / (float) list.getRowHeight()));
+    if (search.getText().trim().isNotEmpty()) { l.message = "Clear the search to change the order"; return l; }
+    l.allowed = l.at != held && l.at != held + 1; l.message = l.allowed ? "Place here" : "Its place now"; return l;
+}
+void Browser::drag (int row, juce::Point<float> p)
+{
+    ContextMenu::dismiss(); held = row; hand = p; target = landingAt (p); if (! above.isVisible()) { above.setBounds (getLocalBounds()); above.setVisible (true); above.toFront (false); startTimerHz (30); }
+    if (auto* c = list.getComponentForRowNumber (row)) c->setMouseCursor (target.allowed ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    above.repaint();
+}
+void Browser::timerCallback()
+{
+    if (held < 0) { stopTimer(); return; }
+    if (const bool down = juce::ModifierKeys::getCurrentModifiers().isAnyMouseButtonDown(); down) real = true; else if (real) { cancelDrag(); return; }
+    auto scroll = [this] (juce::Viewport& v, int step) { const auto at = v.getViewPosition(); v.setViewPosition (at.x, juce::jmax (0, at.y + step)); if (v.getViewPosition() != at) { target = landingAt (hand); above.repaint(); } };
+    for (auto* v : { list.getViewport(), &side })
+    {
+        const auto r = getLocalArea (v, v->getLocalBounds()).toFloat(); if (hand.x < r.getX() || hand.x > r.getRight()) continue;
+        if (hand.y < r.getY() + 16) scroll (*v, -juce::jmin (24, 4 + (int) (r.getY() + 16 - hand.y))); else if (hand.y > r.getBottom() - 16) scroll (*v, juce::jmin (24, 4 + (int) (hand.y - r.getBottom() + 16)));
+    }
+}
+void Browser::cancelDrag() { held = -1; real = false; target = {}; above.setVisible (false); stopTimer(); }
+void Browser::drop()
+{
+    const auto l = target; const int from = held; cancelDrag(); if (from < 0 || from >= (int) shown.size() || ! l.allowed) return;
+    const auto p = shown[(size_t) from];
+    if (l.what == Landing::category)
+    {
+        if (l.id == "Favourites") { ui.bank.toggleFavourite (kind, p.name); filter(); say (juce::Result::ok(), p.name + " is a favourite."); return; }
+        const auto r = ui.bank.move (kind, p, l.id, unit); refresh(); say (r, "Moved " + p.name + " to " + l.id.fromLastOccurrenceOf ("/", false, false) + "."); return;
+    }
+    juce::StringArray keys; for (const auto& q : shown) keys.add (q.key());
+    keys.remove (from); keys.insert (l.at > from ? l.at - 1 : l.at, p.key()); const int view = list.getViewport()->getViewPositionY();
+    ui.bank.setOrder (kind, category, keys, unit); refresh(); list.getViewport()->setViewPosition (0, view);
+}
+void Browser::Above::paint (juce::Graphics& g)
+{
+    if (b.held < 0 || b.held >= (int) b.shown.size()) return;
+    const auto& p = b.shown[(size_t) b.held]; const auto& t = b.target; const auto good = ice, bad = juce::Colour (0xff8a5560);
+    // The row it was taken from
+    if (const auto r = b.rowBounds (b.held).toFloat().getIntersection (b.list.getBounds().toFloat()); ! r.isEmpty()) { g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (r); g.setColour (steel); g.drawRect (r, 1.0f); }
+    if (t.what == Landing::between)
+    {
+        const auto area = b.list.getBounds().toFloat(); const float y = std::round (area.getY() + (float) (t.at * b.list.getRowHeight() - b.list.getViewport()->getViewPositionY()));
+        if (y >= area.getY() - 1 && y <= area.getBottom() + 1) { const auto c = t.allowed ? good : bad; if (t.allowed) { g.setColour (volt.withAlpha (0.35f)); g.fillRect (area.getX(), y - 4, area.getWidth() - 14, 8.0f); } g.setColour (c); g.fillRect (area.getX(), y - 1, area.getWidth() - 14, 2.0f); g.fillRect (area.getX(), y - 5, 2.0f, 10.0f); g.fillRect (area.getRight() - 16, y - 5, 2.0f, 10.0f); }
+    }
+    if (t.what == Landing::category) if (auto* k = b.categoryButton (t.id))
+    {
+        const auto r = b.getLocalArea (k, k->getLocalBounds()).toFloat(); if (t.allowed) { g.setColour (volt.withAlpha (0.45f)); g.fillRect (r); g.setColour (juce::Colours::white); g.drawRect (r.expanded (1), 2.0f); drawText (g, k->getButtonText(), r, 10, juce::Colours::white, juce::Justification::centred, true); }
+        else { g.setColour (juce::Colours::black.withAlpha (0.55f)); g.fillRect (r); g.setColour (bad); g.drawRect (r, 1.0f); }
+    }
+    // The preset in the hand
+    const auto card = juce::Rectangle<float> (230, 20).withPosition (b.hand + juce::Point<float> (12, 6)); const float alpha = t.allowed ? 0.88f : 0.55f;
+    g.setColour (juce::Colours::black.withAlpha (0.5f * alpha)); g.fillRect (card.translated (3, 3)); g.setGradientFill ({ volt.withAlpha (alpha), 0, card.getY(), cobalt.darker (0.4f).withAlpha (alpha), 0, card.getBottom(), false }); g.fillRect (card); g.setColour (ice.withAlpha (alpha)); g.drawRect (card, 1.0f);
+    drawText (g, p.name, card.withTrimmedLeft (8), 10, juce::Colours::white.withAlpha (alpha), juce::Justification::centredLeft, true); drawText (g, p.category.fromLastOccurrenceOf ("/", false, false), card.withTrimmedRight (8), 10, onAccentDim.withAlpha (alpha), juce::Justification::centredRight);
+    if (t.message.isNotEmpty()) { const float w = textWidth (t.message, 10, true) + 10; const juce::Rectangle<float> tag (card.getX(), card.getBottom() + 3, w, 14); g.setColour (juce::Colours::black); g.fillRect (tag); g.setColour (t.allowed ? good : bad); g.drawRect (tag, 1.0f); drawText (g, t.message, tag, 10, t.allowed ? good : juce::Colour (0xffd0a0a8), juce::Justification::centred, true); }
+}
+
 void Browser::say (const juce::Result& r, const juce::String& ok) { statusIsError = r.failed(); status = r.failed() ? r.getErrorMessage() : ok; repaint(); }
 
 void Browser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool sel)
@@ -136,7 +303,8 @@ void Browser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool s
     juce::Path star; star.addStar ({ 13, H * 0.5f }, 5, 2.4f, 6.0f);
     g.setColour (ui.bank.isFavourite (kind, p.name) ? (sel ? onAccent : hot) : mute.withAlpha (0.6f)); g.fillPath (star);
     drawText (g, juce::String (row + 1).paddedLeft ('0', 3), { 28, 0, 28, H }, 10, mute.interpolatedWith (onAccentDim, lamp), juce::Justification::centredLeft);
-    drawText (g, p.name, { 58, 0, 190, H }, 10, ice.interpolatedWith (onAccent, lamp), juce::Justification::centredLeft, true);
+    const float after = 58 + juce::jmin (178.0f, textWidth (p.name, 10, true)); drawText (g, p.name, { 58, 0, 182, H }, 10, ice.interpolatedWith (onAccent, lamp), juce::Justification::centredLeft, true);
+    if (kind == Kind::Patch && ui.bank.hasPattern (p)) { g.setColour (volt.brighter (0.3f).interpolatedWith (onAccent, lamp)); for (int k = 0; k < 3; ++k) g.fillRect (after + 6 + (float) k * 4, H * 0.5f + (k == 1 ? -4.0f : 1.0f), 4.0f, 2.0f); }       // it brings a sequence
     const auto shownCategory = p.category.fromLastOccurrenceOf ("/", false, false);
     drawText (g, p.isFactory() ? shownCategory : shownCategory + " (user)", { 256, 0, 110, H }, 10, read.interpolatedWith (onAccent, lamp), juce::Justification::centredLeft);
     drawText (g, p.tags.joinIntoString (", "), { 370, 0, (float) w - 376, H }, 10, faint.interpolatedWith (onAccentDim, lamp), juce::Justification::centredLeft);
@@ -148,15 +316,15 @@ void Browser::point (const juce::MouseEvent* e)
     const int row = list.getLocalBounds().contains (p) ? list.getRowContainingPosition (p.x, p.y) : -1, last = std::exchange (hovered, row);
     if (row != last) for (int r : { row, last }) if (r >= 0) list.repaintRow (r);
 }
-bool Browser::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::escapeKey) { close(); return true; } return false; }
+bool Browser::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::escapeKey && held >= 0) { cancelDrag(); return true; } if (k == juce::KeyPress::escapeKey) { close(); return true; } return false; }
 
 void Browser::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (60, 26);
-    const char* titles[] = { "Patches", "Oscillator presets", "Effects chains", "Patterns", "Effect presets", "" };
+    const char* titles[] = { "Patches", "Oscillator presets", "Effects chains", "Patterns", "Effect presets", "", "Engine Core presets", "Sampler presets", "LFO shapes" };
     panel (g, r, titles[(int) kind]);
     lcd (g, list.getBounds().toFloat().expanded (3));
-    if (shown.empty()) drawText (g, category == "Favourites" ? "No favourites yet. Click a star to add one." : category == "User" ? "Nothing saved yet. Name your sound on the right and press Save." : "Nothing matches that search.",
+    if (shown.empty()) drawText (g, categories.indexOf (category) > 2 && search.isEmpty() ? "This category is empty. Drag presets onto its name to move them here." : category == "Favourites" ? "No favourites yet. Click a star to add one." : category == "User" ? "Nothing saved yet. Name your sound on the right and press Save." : "Nothing matches that search.",
                                  list.getBounds().toFloat(), 10, read, juce::Justification::centred, true);
     const float x = (float) name.getX();
     drawText (g, "Save current settings", { x, (float) name.getY() - 22, 232, 18 }, 10, ink, juce::Justification::centredLeft, true);
@@ -172,8 +340,7 @@ void Browser::resized()
     done.setBounds (r.getRight() - 94, r.getY() + 15, 78, 24);
     search.setBounds (r.getRight() - 392, r.getY() + 15, 288, 24);
     auto in = r.withTrimmedTop (58).reduced (12, 0).withTrimmedBottom (12);
-    auto left = in.removeFromLeft (128);
-    for (auto* b : categoryButtons) b->setBounds (left.removeFromTop (22).withTrimmedLeft (b->getComponentID().containsChar ('/') ? 14 : 0));
+    auto left = in.removeFromLeft (138); newCategory.setBounds (left.removeFromBottom (22)); left.removeFromBottom (6); side.setBounds (left); layoutSide(); above.setBounds (getLocalBounds());
     in.removeFromLeft (10);
     const auto right = in.removeFromRight (232);
     in.removeFromRight (12);
@@ -181,7 +348,8 @@ void Browser::resized()
     const int x = right.getX(), y0 = right.getY() + 26;
     name.setBounds (x, y0, 232, 24); categoryBox.setBounds (x, y0 + 28, 232, 24); tags.setBounds (x, y0 + 56, 232, 24);
     save.setBounds (x, y0 + 88, 232, 24);
-    rename.setBounds (x, y0 + 114, 115, 22); remove.setBounds (x + 117, y0 + 114, 115, 22);
+    const int more = kind == Kind::Patch ? 24 : 0; withSequence.setBounds (x + 2, y0 + 116, 228, 18);
+    rename.setBounds (x, y0 + 114 + more, 115, 22); remove.setBounds (x + 117, y0 + 114 + more, 115, 22);
     pattern.setBounds (x, right.getBottom() - 52, 232, 24);
     folder.setBounds (x, right.getBottom() - 24, 232, 24);
 }
