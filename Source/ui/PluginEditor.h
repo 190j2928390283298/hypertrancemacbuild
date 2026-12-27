@@ -33,17 +33,32 @@ private:
     void send (float);
 };
 
-// How far the pitch is bent, in semitones, next to the wheel.
+// How far the pitch is bent, in semitones, next to the wheel, and how far the wheel can go: the range up is above, the range down
+// below. Drag either up or down, turn the mouse wheel over it, or click it for a list.
 class BendReadout : public juce::Component, public juce::SettableTooltipClient, private Ticking
 {
 public:
+    enum Part { none = -1, up, down, reading };          // the two ranges, above and below what the wheel does now
     BendReadout (Ui&, Wheel&);
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override     { if (over != none) { over = none; repaint(); } }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    juce::String getTooltip() override;
+    static constexpr int kMost = 12;                      // semitones, either way
+    juce::Rectangle<int> area (Part) const;
+    int range (bool isUp) const;
+    void setRange (bool isUp, int semitones);             // one undo step. Moves neither the wheel nor the other range
     float semitones() const;                              // exactly what the synth adds to every note
     static juce::String text (float semitones);           // "+1.25", "0.00"
 private:
     Ui& ui; Wheel& wheel;
-    float shown = 0; int shownRange = -1;
+    float shown = 0; int shownUp = -1, shownDown = -1; Part over = none, held = none; int grabbed = 0, wheelAge = 0; bool turned = false;
+    Part partAt (juce::Point<int>) const;
+    void choose (bool isUp);
     void tick() override;
 };
 
@@ -99,6 +114,24 @@ private:
     void tick() override;
 };
 
+// What a macro moves, under its knob. It is also the handle: dragged onto a knob, the macro moves that as well.
+class MacroTag : public juce::Component, public juce::SettableTooltipClient, private Ticking
+{
+public:
+    MacroTag (Ui&, int source);
+    ~MacroTag() override { if (ui.source == source) ui.source = 0; }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu() && ui.patcher != nullptr) ui.patcher->press (source, *this, e); }
+    void mouseDrag (const juce::MouseEvent& e) override { if (ui.patcher != nullptr) ui.patcher->drag (e); }
+    void mouseUp (const juce::MouseEvent& e) override   { if (ui.patcher != nullptr) ui.patcher->release (e); repaint(); }
+    void mouseEnter (const juce::MouseEvent&) override  { ui.source = source; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override   { if (ui.source == source) ui.source = 0; repaint(); }
+    const juce::String& moves() const { return targets; }
+private:
+    Ui& ui; int source; juce::String targets { "?" }; float link = 0;
+    void tick() override;
+};
+
 class Footer : public juce::Component, private Ticking
 {
 public:
@@ -114,7 +147,7 @@ private:
     Action typing;
     int shownTyping = -1;
     juce::OwnedArray<Knob> macros;
-    juce::String targets[4];
+    juce::OwnedArray<MacroTag> tags;
     Keyboard keys;
     void tick() override;
 };
@@ -144,6 +177,7 @@ public:
     void focusLost (FocusChangeType) override                   { focusMoved(); }
     void focusOfChildComponentChanged (FocusChangeType) override { focusMoved(); }
     MatrixPage& matrix() { return matrixPage; }
+    ModDeck& modulation() { return deck; }
     Patcher& patching() { return patcher; }
     CorePage& core() { return corePage; }
     void openSettings();
@@ -159,6 +193,7 @@ private:
     std::unique_ptr<Header> header;
     std::unique_ptr<Footer> footer;
     OscPage oscPage;
+    ModDeck deck;
     CorePage corePage;
     FxPage fxPage;
     SeqPage seqPage;

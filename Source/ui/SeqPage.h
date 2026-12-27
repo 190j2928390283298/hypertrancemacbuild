@@ -17,7 +17,8 @@ private:
 
 // Notes: click an empty place to put one there, drag its body to move it, its right end to change how long it is, and
 // hold the right button to wipe notes away. Clicking a note plays it. The other lanes hold one value for each step.
-// Ctrl and the mouse wheel zoom along the steps, for all lanes together. While the sequencer is off nothing here can be edited.
+// Ctrl and the mouse wheel zoom along the steps, for all lanes together. The middle button takes hold of the picture itself
+// and drags it, across and up and down. What is shown is not part of the pattern: undo and redo leave it alone. While the sequencer is off nothing here can be edited.
 class StepGrid : public juce::Component, public juce::SettableTooltipClient, private Ticking
 {
 public:
@@ -59,7 +60,12 @@ private:
     juce::Rectangle<float> strip() const;                 // shows which part it is, and moves it
     bool live() const { return ui.proc.value ("seq_mode") > 0.5f; }         // the parameter itself: the picture may be a moment behind
     void letGo();
-    float pressTime = 0; bool panning = false, moved = false;
+public:
+    bool draggingView() const { return dragging; }
+private:
+    float pressTime = 0; bool panning = false, moved = false; int loads = -1;      // loads: Processor::patternLoads when the view was last fitted to a pattern
+    bool dragging = false; juce::Point<float> dragFrom; float dragStart = 0; int dragTop = 0;             // the picture is being dragged with the middle button: from where, and what was shown then
+    bool inRoll (juce::Point<float>) const;
     Hold hold = Hold::nothing; int heldStep = -1; bool erasing = false, resetting = false, begun = false, hoverEnd = false; juce::Point<float> last, press; float pressPitch = 0, pressGate = 0; int heard = -1;
     Roll roll { [this] (int first) { scrollTo (kNoteHigh - first); } };
     Pattern::Values shown {};
@@ -88,7 +94,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
-    void mouseUp (const juce::MouseEvent&) override       { quiet(); wiping = false; }
+    void mouseUp (const juce::MouseEvent&) override       { quiet(); wiping = false; grabRow = -1; }
     void mouseDoubleClick (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
@@ -99,7 +105,7 @@ public:
 private:
     Ui& ui;
     int steps = 0, playing = -1, mode = 0, root = 60, dragLane = -1, dragStep = -1, hoverLane = -1, hoverStep = -1, first = 0;
-    float dragStart = 0; int heard = -1; bool wiping = false;
+    float dragStart = 0; int heard = -1, grabRow = -1; bool wiping = false;      // grabRow: first row when the middle button took hold of the list
     bool live() const { return ui.proc.value ("seq_mode") > 0.5f; }
     void hear();
     void quiet() { if (std::exchange (heard, -1) >= 0) ui.proc.endAudition(); }

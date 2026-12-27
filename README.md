@@ -1,6 +1,6 @@
 # Hypertrance Synth
 
-A wavetable synthesiser plugin for hypertrance and hard trance, written in C++20 with JUCE 8. It builds as VST3, as AU on macOS, and as a standalone app.
+A wavetable synthesizer plugin for hypertrance and hard trance, written in C++20 with JUCE 8. It builds as VST3, as AU on macOS, and as a standalone app.
 
 ## Build
 
@@ -46,23 +46,23 @@ Then rescan plugins in your DAW.
 | Reshape the whole sound | **Core** tab: switch Engine Core on and drag across the sphere |
 | Change the effect in a unit | **Effects** tab: the menu in the title bar of each window |
 | Modulate something | On the **Matrix** tab, choose a source and a target on a free row, then drag the amount |
-| Modulate a knob by dragging | Drag the label of an LFO or envelope, such as **L1** or **not used**, onto the knob. The small tags on knobs can be dragged too. For a knob on another page, wait over that page's button on the way. Esc gives up |
+| Modulate a knob by dragging | Drag the label of an LFO, an envelope or a macro, such as **L1** or **not used**, onto the knob. A macro's label is the line under its knob, or its name. The small tags on knobs can be dragged too. For a knob on another page, wait over that page's button on the way. Esc gives up |
 | Modulate a knob without leaving the page | Right-click it, then **Modulate with**. **Show in Matrix** jumps to its rows |
 | Assign a hardware knob | Right-click, then **MIDI learn**, and move the hardware control |
 | Import a wavetable | Drop a WAV on an oscillator display, or press **Edit** |
 | Reorder effects | Drag a window by its title bar |
 | Send a pattern to the DAW | Drag **Drag MIDI to DAW** onto a track |
 | Play notes from the computer keyboard | Switch on **Type to play**, left of the piano. A to ; are the white keys, W to P the black ones |
-| Set how far the wheel bends | **Options > MIDI and keys**: up and down each have their own range |
+| Set how far the wheel bends | Beside the wheel, drag the number above (up) or below (down), up to 12 semitones each, or click it for a list. Right-click sets both |
 | Bend by an exact amount | Watch the number beside the pitch wheel, in semitones. Hold Shift while dragging for fine control |
 | Replay the intro | Click the HYPERTRANCE logo |
 | Turn the intro or its sound off, change the window size, tune the synth, set up MIDI and CPU use | **Options** |
 
 ### What the lights mean
 
-The lit ring around a knob shows its value. If something modulates the knob, a coloured band lies on the ring, from the lowest to the highest value it can reach, and a tag below names the source: **L1** to **L3** for the LFOs, **E1** to **E3** for the envelopes, **M1** to **M4** for the macros.
+The lit ring around a knob shows its value. If something modulates the knob, a colored band lies on the ring, from the lowest to the highest value it can reach, and a tag below names the source: **L1** to **L3** for the LFOs, **E1** to **E3** for the envelopes, **M1** to **M4** for the macros.
 
-While nothing plays, the band is dark and still: the knob is assigned. While a note sounds, light runs along the band from the knob's own setting to where the value is now, with a tail behind it and a second pointer on the cap: the knob is being moved. Every LFO and envelope has a colour of its own, the same on its window, its cables and the knobs it moves. Rest the mouse on an LFO or envelope and its knobs are framed. Rest it on a knob and the windows that move it are framed. **Options** has a quieter version.
+While nothing plays, the band is dark and still: the knob is assigned. While a note sounds, light runs along the band from the knob's own setting to where the value is now, with a tail behind it and a second pointer on the cap: the knob is being moved. Every LFO and envelope has a color of its own, the same on its window, its cables and the knobs it moves. Rest the mouse on an LFO or envelope and its knobs are framed. Rest it on a knob and the windows that move it are framed. **Options** has a quieter version.
 
 An oscillator or sampler that is switched off goes completely dark and says **OFF**. Click its display to switch it on. If it is on but nothing comes out, it stays lit and says why, for example **Level is 0**. Oscillator 2 can be off and still drive FM or Ring; then it says so.
 
@@ -90,6 +90,8 @@ The third sound source, next to the oscillators. Choose one of its own instrumen
 - **One-shot** plays to the end, however briefly you press the key.
 - **Hold loop** repeats the part between the two violet markers until you let go. **X-fade** hides the seam.
 - **Granular** builds a texture from many short pieces. **Position** chooses where they come from, **Spray** how far they scatter, and **Scan** (in the editor) how fast the position travels.
+
+**Keytracking on** means the pitch follows the keys, and a zone's root key plays it as it was recorded. Click it for **Fixed pitch**: then every key plays the sample at its own pitch, for kicks, loops and chops. The **Key track** knob in the editor can also stop halfway.
 
 Drag the markers on the waveform to set the start, end and loop. Click anywhere else to move the starting position. The sampler has its own unison, apart from that of the oscillators.
 
@@ -129,7 +131,11 @@ The volume stays about the same wherever you are on the sphere. X, Y, Amount and
 
 The rack has ten units, A to J. Each can hold any effect, the same effect can be used several times, and a unit can be empty. The number in the title bar is the place in the signal, the letter in the display is the unit. When you change a unit's effect and change back, its settings return.
 
-**FX A main** to **FX J mix** in the Matrix move one unit. The older targets (Dist drive, FX cutoff, Delay mix, Reverb mix, Width) move every effect of that kind.
+Every knob of every effect can be modulated. The LFOs and envelopes stay at the bottom of this page, in the same place as on the **Oscillators** page, so drag a label straight onto a knob. In the menus the targets are sorted by unit and named after the effect that is in it. The older targets (Dist drive, FX cutoff, Delay mix, Reverb mix, Width) move every effect of that kind.
+
+The **Compressor** has three modes. **Classic** is one compressor for the whole sound. **Multiband** has one each for lows, mids and highs. **OTT** also lifts what is quiet in each band; **Depth** is all of it in one knob. **Bands** shows the controls of each band: how firmly it is compressed, its level, and where the bands meet. Those two points can also be dragged in the display, which shows what each band is doing.
+
+**EQ low**, **EQ mid** and **EQ high** in the **Reverb** shape the reverb alone. The dry sound is not touched.
 
 There are seventeen kinds of distortion. The knobs change with the kind. All are matched in level, so switching compares the character and not the volume. Oversampling is set for each unit, up to 8x.
 
@@ -137,11 +143,15 @@ There are seventeen kinds of distortion. The knobs change with the kind. All are
 
 **Options** opens a window of its own. Each group says where its settings are kept: on this computer, with the sound, or with the project. **Starting sound** makes the present sound the one that Init and every new instance begin with.
 
-### Projects and presets from versions 1 to 10
+### Projects and presets from versions 1 to 11
 
-They sound exactly as before. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets saved with version 10 or 11 cannot be read correctly by older versions if they use anything new.
+They sound exactly as before. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets and projects saved with this version cannot be read correctly by older versions if they use anything new.
 
 Two things to know. Old projects open with the sequencer on **Continue**, which is how it always worked; new instances start on **Retrigger**. And the sequencer now has up to 64 steps instead of 32: if your DAW automates **Steps** itself, set that automation again.
+
+Presets are now saved as `.hrt` files, whatever they are for. Files from earlier versions (`.htpatch`, `.htseq` and so on) are listed and load as before, and are never changed: saving under the same name makes a new `.hrt` file beside the old one. While both are there, the list shows the new one.
+
+Many built-in sounds were replaced in version 12. Projects are not affected, because a project keeps its own copy of the sound.
 
 ### The Matrix tab
 
@@ -170,7 +180,7 @@ Cables and router columns are two views of the same 16 routes, so a change in on
 
 It plays while you hold a key, and follows the host's tempo. **Latch** keeps it running after you let go. The switch in its title turns it on. Off, the page is dark, says **OFF**, and its notes cannot be edited; the pattern is kept. On but waiting for a key, it is lit and the lamp says **On. Hold a key to play**.
 
-**A new note** decides what happens when you press a key while the pattern runs. **Continue** goes on from where the song is. **Retrigger** starts at step 1 with every new note. The keys of one chord count as one note.
+**A new note** decides what happens when you press a key while the pattern runs. **Continue** goes on from where the song is, so when the song repeats a part, the pattern does too. **Retrigger** starts at step 1 with every new note and then plays through to its end, whatever the song does. In FL Studio's pattern mode, with a sequence longer than the FL pattern, use **Retrigger**. The keys of one chord count as one note.
 
 | To do this | Do this |
 | --- | --- |
@@ -181,7 +191,7 @@ It plays while you hold a key, and follows the host's tempo. **Latch** keeps it 
 | Erase | Right-click a note, or hold the right button and drag across several |
 | See the other pitches | Mouse wheel, or the scroll bar. There are 64, from 32 semitones below the key you hold to 31 above |
 | Zoom in or out along the steps | Ctrl (or Cmd) and the mouse wheel. The step under the mouse stays there |
-| Move along while zoomed in | Shift and the wheel, or drag the thin bar under the notes |
+| Move the view | Hold the middle button and drag, in any direction. Or Shift and the wheel, or the thin bar under the notes |
 | Use more steps | **Steps**, up to 64 |
 | Step through the saved patterns | The arrows beside the pattern's name. The name opens the list |
 | Save | **Save**. Beside the name it says **Saved**, **Edited, not saved** or **Not saved** |
@@ -201,7 +211,9 @@ Undo brings back the sound and the sequence together.
 
 ### Arranging presets
 
-Right-click a preset for **Rename**, **Delete** and **Move to**, and a category for **New**, **Rename** and **Delete**. Drag a preset up or down to change the order, or onto a category to move it there. This works for the built-in presets too: their files are never changed, only where they are shown, and **Move back** returns them. Built-in presets and categories cannot be renamed or deleted. Deleting a category of yours deletes no presets; they return to where they came from.
+Right-click a preset for **Rename**, **Export a copy**, **Delete** and **Move to**, and a category for **New**, **Rename** and **Delete**. Drag a preset up or down to change the order, or onto a category to move it there. This works for the built-in presets too: their files are never changed, only where they are shown, and **Move back** returns them. Built-in presets and categories cannot be renamed or deleted. Deleting a category of yours deletes no presets; they return to where they came from.
+
+**Import** copies preset files from anywhere into your library, in the new format or an old one. You can also drop them on the browser.
 
 The arrangement is kept in `Presets/Organisation.xml` and is the same in every project.
 
@@ -209,7 +221,7 @@ The arrangement is kept in `Presets/Organisation.xml` and is the same in every p
 
 The **Percussion** category holds kicks, techno kicks, hard kicks, snares, claps, hi-hats, and toms and perc, all made by the synth engine. Middle C (C4 on the on-screen keyboard) plays each one as designed, and other keys retune it. They are one-shots, so a short note plays the whole hit. Macro 1 sets the tone, Macro 2 the reverb on sounds that use it, Macro 3 the grit and Macro 4 the tuning.
 
-The kicks added in version 10 use the macros differently: Macro 1 is the click, Macro 2 the depth of the drop, Macro 3 the drive and Macro 4 the tuning. To build your own, start from one of them. Oscillator 1 is the body and envelope 3 its pitch drop, envelope 2 makes the click, and the sampler can add an attack from **Kick attacks** in its presets. In the rack, a first distortion is followed by an EQ that takes the low end down and lifts part of the middle, a second distortion, and an EQ that puts the low end back. The middle EQ decides most of the character of a hard kick. **Notes taking over a voice > Start fresh**, in **Options > Voices**, makes every hit begin the same.
+The kicks use the macros differently: Macro 1 is the click, Macro 2 adds to the drop, Macro 3 is the drive and Macro 4 the tuning. To build your own, start from one of them. Oscillator 1 is a sine. LFO 1 runs once and draws its fall in pitch, LFO 2 runs once and draws its volume, and both shapes can be opened and changed with **Edit** (more are under **Kicks** in the shape menu). The sampler adds the click. For a hard kick, a first distortion is followed by an EQ that takes the low end down and lifts part of the middle, a second distortion, and an EQ that puts the low end back. The middle EQ decides most of its character. **Notes taking over a voice > Start fresh**, in **Options > Voices**, makes every hit begin the same.
 
 The **Drums** patterns are made for one drum each. Use one instance of the plugin per drum, or drag the pattern to a track in your DAW.
 
@@ -239,7 +251,7 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*` `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
 | `Assets/` | Fonts and rendered artwork embedded in the plugin |
 | `Artwork/` | Scripts that made them: `make_font.py` (bitmap font), `render.py` and `finish.py` (chrome artwork, needs Blender's `bpy` module). Not needed to build |
-| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` what version 11 changed |
+| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` and `Version12.h` what those versions changed |
 
 To add a parameter, add a field and one line in `Params.h`. It then appears in the host, presets and undo automatically.
 

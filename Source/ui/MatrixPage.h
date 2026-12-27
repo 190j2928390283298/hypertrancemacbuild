@@ -93,7 +93,8 @@ private:
     int plugAt (juce::Point<float>, bool& output) const;
     int topCableAt (Jack) const;
     bool accepts (Jack) const;                            // could the cable in hand go here?
-    bool touches (int slot, Jack j) const { return cables[(size_t) slot].on && (j.output ? cables[(size_t) slot].src : cables[(size_t) slot].dst) == j.index; }
+    bool touches (int slot, Jack j) const { return cables[(size_t) slot].on && (j.output ? cables[(size_t) slot].src : socketOf (cables[(size_t) slot].dst)) == j.index; }
+    static int socketOf (int dest);                       // the input a target is plugged into
     float emphasis (int slot) const;
     void beginPlugging (int slot, bool output, juce::Point<float> at);
     void finishPlugging();

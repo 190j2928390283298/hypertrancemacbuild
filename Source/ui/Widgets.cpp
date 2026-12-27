@@ -21,7 +21,7 @@ ModTarget ModTarget::forParam (const juce::String& id)
         { "o1_detune", { { dDetune1, dDetune }, 0 } }, { "o2_detune", { { dDetune2, dDetune }, 0 } },
         { "fm", { { dFm, 0 }, 0 } }, { "ring", { { dRing, 0 }, 0 } }, { "sub_level", { { dSub, 0 }, 0 } }, { "noise_level", { { dNoise, 0 }, 0 } },
         { "f1_cutoff", { { dCut1, dCut12 }, 8 } },    { "f2_cutoff", { { dCut2, dCut12 }, 8 } },
-        { "f1_res", { { dRes1, 0 }, 0 } },            { "f2_res", { { dRes2, 0 }, 0 } },   { "f1_drive", { { dDrive1, 0 }, 0 } },
+        { "f1_res", { { dRes1, 0 }, 0 } },            { "f2_res", { { dRes2, 0 }, 0 } },   { "f1_drive", { { dDrive1, 0 }, 0 } }, { "f2_drive", { { dDrive2, 0 }, 0 } },
         { "l1_rate", { { dLfo1, 0 }, 4 } },           { "l2_rate", { { dLfo2, 0 }, 4 } },
         { "core_x", { { dCoreX, 0 }, 0 } }, { "core_y", { { dCoreY, 0 }, 0 } }, { "core_amount", { { dCoreAmt, 0 }, 0 } }, { "core_tune", { { dCoreTune, 0 }, 0 } },
         { "volume", { { dAmp, 0 }, 0, 0, true } },
@@ -38,6 +38,7 @@ ModTarget ModTarget::forFx (int unit, int id, int control)
     const auto& t = fxType (id); const int letter = unitLetter (unit);
     if (control == t.main) return { { dFxMain + letter, id == fxDist ? (int) dDist : id == fxFilter ? (int) dFxCut : id == fxWiden ? (int) dWidth : 0 }, id == fxFilter ? 8.0f : 0.0f };
     if (control == t.mix)  return { { dFxMix + letter, id == fxDelay ? (int) dDelayMix : id == fxReverb ? (int) dRevMix : 0 }, 0 };
+    if (const int own = fxDest (letter, id, control); own != dOff) return { { own, 0 }, 0 };
     return {};
 }
 void Knob::beFx (int unit, int control)
@@ -65,7 +66,7 @@ juce::String describeModulation (Processor& p, int source)
 {
     juce::StringArray out;
     for (int i = 0; i < kNumMatrix; ++i)
-        if (const auto r = routing::get (p, i); r.src == source && r.active() && std::abs (r.amt) > 0.001f) out.addIfNotAlreadyThere (choices::dests()[r.dst]);
+        if (const auto r = routing::get (p, i); r.src == source && r.active() && std::abs (r.amt) > 0.001f) out.addIfNotAlreadyThere (p.destName (r.dst));
     return out.joinIntoString (", ");
 }
 
@@ -223,6 +224,7 @@ void Knob::mouseMove (const juce::MouseEvent& e)
 }
 int Knob::tagAt (juce::Point<float> p) const
 {
+    if (labelSource != 0 && entry == nullptr && p.y >= (float) getHeight() - 12) return labelSource;
     if (style != Round || mod.count == 0 || dormant || entry != nullptr) return 0;
     const auto r = getLocalBounds().toFloat().withTrimmedBottom (12); const auto q = Skin::knobTags ({ std::floor (r.getCentreX()), std::floor (r.getCentreY()) }, std::floor (juce::jmin (r.getWidth(), r.getHeight())) * 0.5f - 0.5f, mod);
     return q[0].contains (p) ? routes[0] : q[1].contains (p) && mod.tag2 != "+" ? routes[1] : 0;
@@ -302,18 +304,57 @@ Choice::Choice (Ui& u, const juce::String& id) : MenuBox (u)
     jassert (p != nullptr);
     // The long modulation lists are grouped. The order, and so the parameter, stays the same.
     using Heads = std::map<int, const char*>;
-    const bool route = id.startsWith ("mx"), target = route && id.endsWith ("_dst");
-    const Heads heads = target ? Heads { { 1, "Oscillators" }, { dCut1, "Filters" }, { dAmp, "Amp and LFOs" }, { dDist, "Every effect of a kind" }, { dFxMain, "One effects unit" }, { dCoreX, "Engine Core" }, { dLfo3, "LFO 3 and sampler" } }
-                      : route  ? Heads { { 1, "LFOs" }, { 4, "Envelopes" }, { 7, "Playing" }, { 12, "Macros" }, { 16, "Other" } } : Heads();
+    const bool route = id.startsWith ("mx"); if (route && id.endsWith ("_dst")) { setTooltip (helpFor (id)); setTitle (p->getName (60)); return; }          // TargetChoice does the rest
+    const Heads heads = route ? Heads { { 1, "LFOs" }, { 4, "Envelopes" }, { 7, "Playing" }, { 12, "Macros" }, { 16, "Other" } } : Heads();
     for (int i = 0; i < p->choices.size(); ++i)
     {
-        if (target && (i == dCut1 || i == dFxMain || i == dLfo3)) getRootMenu()->addColumnBreak();
         if (const auto head = heads.find (i); head != heads.end()) addSectionHeading (head->second);
         addItem (p->choices[i], i + 1);
     }
     setTooltip (helpFor (id));
     setTitle (p->getName (60));
     attach (*p, 1);                                      // by item number: positions from 0 to 1 are not evenly spaced in lists that have grown
+}
+
+void forEachTarget (const Processor& p, const std::function<void (int, const juce::String&, const juce::String&, int)>& f)
+{
+    static const std::map<int, const char*> heads { { 1, "Oscillators" }, { dCut1, "Filters" }, { dAmp, "Amp and LFOs" }, { dDist, "Every effect of a kind" }, { dCoreX, "Engine Core" }, { dLfo3, "LFO 3 and sampler" } };
+    juce::String group; const auto names = choices::dests();
+    for (int d = 1; d < dFxControl; ++d)
+    {
+        if (d >= dFxMain && d < dCoreX) continue;
+        if (const auto h = heads.find (d); h != heads.end()) group = h->second;
+        f (d, names[d], group, -1); if (d == dDrive1) f (dDrive2, names[dDrive2], group, -1);
+    }
+    for (int letter = 0; letter < kNumFx; ++letter)
+    {
+        const int u = kDefaultFxOrder[(size_t) letter], id = p.fxIn (u); const auto title = unitName (u) + "  " + fxType (id).name;
+        const auto* extra = id == fxDist ? distInfo ((int) p.fxValue (u, 0)).extra : nullptr;
+        for (int c = 0; c < (int) fxType (id).controls.size(); ++c) if (const int d = fxDest (letter, id, c); d != dOff && (extra == nullptr || c < Distortion::x1 || extra[c - Distortion::x1] != nullptr)) f (d, p.destName (d), title, u);
+    }
+}
+TargetChoice::TargetChoice (Ui& u, const juce::String& id) : Choice (u, id), Ticking (u), ui (u), param (*u.proc.apvts.getParameter (id))
+{
+    refresh();
+    attachment = std::make_unique<juce::ParameterAttachment> (param, [this] (float) { shownFor = {}; refresh(); });
+    onChange = [this] { if (const int d = getSelectedId() - 1; d >= 0) attachment->setValueAsCompleteGesture ((float) d); };
+}
+void TargetChoice::refresh()
+{
+    const int now = juce::roundToInt (param.convertFrom0to1 (param.getValue())); juce::String key (now); for (int u = 0; u < kNumFx; ++u) { const int id = ui.proc.fxIn (u); key << "," << id; if (id == fxDist) key << ":" << (int) ui.proc.fxValue (u, 0); }
+    if (key == shownFor) return;
+    shownFor = key; clear (juce::dontSendNotification); addItem ("Off", 1);
+    juce::PopupMenu part; juce::String group; int unit = -1; bool effects = false;
+    auto flush = [&] { if (part.getNumItems() > 0) getRootMenu()->addSubMenu (group, part); part = {}; };
+    forEachTarget (ui.proc, [&] (int d, const juce::String& name, const juce::String& head, int u)
+    {
+        if (u < 0) { if (head != group) { if (d == dCut1 || d == dCoreX) getRootMenu()->addColumnBreak(); addSectionHeading (head); group = head; } addItem (name, d + 1); return; }
+        if (! std::exchange (effects, true)) { getRootMenu()->addColumnBreak(); addSectionHeading ("Any control of an effect"); group = {}; }
+        if (u != unit) { flush(); unit = u; group = head; }
+        part.addItem (d + 1, name);
+    });
+    flush(); setSelectedId (now + 1, juce::dontSendNotification);
+    if (getSelectedId() != now + 1) setText (ui.proc.destName (now), juce::dontSendNotification);      // a control that the effect now in that unit does not have
 }
 
 Toggle::Toggle (Ui& u, const juce::String& id, const juce::String& t) : ToggleButton (t)

@@ -151,7 +151,8 @@ juce::ValueTree PresetBank::treeFor (Kind kind, const juce::String& called, cons
     return tree;
 }
 
-juce::String PresetBank::extension (Kind k)
+juce::String PresetBank::extension (Kind) { return ".hrt"; }
+juce::String PresetBank::oldExtension (Kind k)
 {
     switch (k)
     {
@@ -203,7 +204,11 @@ std::vector<PresetInfo> PresetBank::list (Kind kind, const juce::String& unit) c
         p.factoryIndex = i;
         out.push_back (p);
     }
-    for (const auto& f : folder (kind, unit).findChildFiles (juce::File::findFiles, true, "*" + extension (kind)))
+    // Files in the present format first. One in the old format is hidden while there is a newer one of the same name in the same place
+    juce::StringArray taken; auto files = folder (kind, unit).findChildFiles (juce::File::findFiles, true, "*" + extension (kind)); for (const auto& f : files) taken.add (f.getParentDirectory().getChildFile (f.getFileNameWithoutExtension()).getFullPathName());
+    for (const auto& f : folder (kind, unit).findChildFiles (juce::File::findFiles, true, "*" + oldExtension (kind))) if (! taken.contains (f.getParentDirectory().getChildFile (f.getFileNameWithoutExtension()).getFullPathName())) files.add (f);
+    files.sort();
+    for (const auto& f : files)
         if (auto xml = f.getSize() < 1024 * 1024 && kind != Kind::Sampler ? juce::parseXML (f) : juce::XmlDocument (f).getDocumentElement (true))          // of a large file, with samples in it, only the head
         {
             PresetInfo p;
@@ -224,7 +229,7 @@ std::vector<PresetInfo> PresetBank::list (Kind kind, const juce::String& unit) c
 }
 
 // ------------------------------------------------- The person's arrangement
-juce::String PresetBank::shelfOf (Kind k, const juce::String& unit) { return extension (k).substring (1) + (k == Kind::FxUnit ? "/" + unit.upToFirstOccurrenceOf ("@", false, false) : juce::String()); }
+juce::String PresetBank::shelfOf (Kind k, const juce::String& unit) { return oldExtension (k).substring (1) + (k == Kind::FxUnit ? "/" + unit.upToFirstOccurrenceOf ("@", false, false) : juce::String()); }
 
 juce::StringArray PresetBank::factoryCategories (Kind kind, const juce::String& unit)
 {
@@ -250,7 +255,7 @@ juce::Result PresetBank::checkName (Kind kind, const juce::String& name, const j
     if (name.isEmpty()) return juce::Result::fail ("A category needs a name.");
     if (name.length() > 40) return juce::Result::fail ("That name is too long.");
     if (name.containsAnyOf ("/\\\"<>")) return juce::Result::fail ("A name cannot contain / \\ \" < or >.");
-    if (juce::StringArray { "All", "Favourites", "User" }.contains (name, true) || categories (kind, unit).contains (name, true)) return juce::Result::fail ("There is already a category called " + name + ".");
+    if (juce::StringArray { "All", "Favourites", "Favorites", "User" }.contains (name, true) || categories (kind, unit).contains (name, true)) return juce::Result::fail ("There is already a category called " + name + ".");
     return juce::Result::ok();
 }
 juce::Result PresetBank::addCategory (Kind kind, const juce::String& raw, const juce::String& unit)
@@ -313,7 +318,7 @@ bool PresetBank::load (Kind kind, const PresetInfo& info, const juce::String& un
 {
     juce::ValueTree tree;
     if (info.isFactory()) tree = factoryTree (kind, info.factoryIndex, unit);
-    else if (auto xml = juce::parseXML (info.file)) tree = juce::ValueTree::fromXml (*xml);
+    else { const auto xml = juce::parseXML (info.file); const auto r = readable (xml.get()); trouble = r.failed() ? r.getErrorMessage() : juce::String(); if (r.failed()) return false; tree = juce::ValueTree::fromXml (*xml); }
     if (kind == Kind::Shape) if (auto s = tree.getChildWithName ("LfoShape"); s.isValid()) s.setProperty ("name", info.name, nullptr);
     if (! tree.hasType ("HypertranceSynth")) return false;
 
@@ -350,6 +355,39 @@ bool PresetBank::loadPattern (const PresetInfo& patch)
 }
 
 static void putSequence (juce::ValueTree&, const Processor&);
+static const juce::StringArray& kindIds() { static const juce::StringArray ids { "patch", "oscillators", "effects", "sequence", "effect", "project", "core", "sampler", "shape" }; return ids; }        // in the order of Kind
+
+// A .hrt file is XML. Its first line says what it is, which layout it has (kStateVersion) and what kind of preset is in it.
+static void head (juce::ValueTree& tree, Kind kind, const juce::String& name)
+{
+    tree.setProperty ("format", "hrt", nullptr); tree.setProperty ("kind", kindIds()[(int) kind], nullptr); tree.setProperty ("name", name, nullptr); if (! tree.hasProperty ("version")) tree.setProperty ("version", kStateVersion, nullptr);
+}
+juce::Result PresetBank::readable (const juce::XmlElement* xml)
+{
+    if (xml == nullptr || ! xml->hasTagName ("HypertranceSynth")) return juce::Result::fail ("This is not a preset of this synth, or it is damaged.");
+    if (xml->getIntAttribute ("version", 1) > kStateVersion) return juce::Result::fail ("This preset was made with a newer version of the synth.");
+    return juce::Result::ok();
+}
+bool PresetBank::hasOlderCopy (Kind kind, const PresetInfo& p, const juce::String&) const { return ! p.isFactory() && p.file.hasFileExtension (extension (kind)) && p.file.withFileExtension (oldExtension (kind)).existsAsFile(); }
+juce::Result PresetBank::sendOut (Kind kind, const PresetInfo& p, const juce::File& to) const
+{
+    auto xml = juce::parseXML (p.file); if (const auto r = readable (xml.get()); r.failed()) return r;
+    auto tree = juce::ValueTree::fromXml (*xml); tree.setProperty ("version", xml->getIntAttribute ("version", 1), nullptr); head (tree, kind, p.name); auto out = tree.createXml();
+    return out != nullptr && out->writeTo (to) ? juce::Result::ok() : juce::Result::fail ("Could not write to " + to.getParentDirectory().getFullPathName());
+}
+juce::Result PresetBank::bringIn (const juce::File& from, juce::String& name, Kind& kind)
+{
+    auto xml = juce::parseXML (from); if (const auto r = readable (xml.get()); r.failed()) return r;
+    int k = kindIds().indexOf (xml->getStringAttribute ("kind")); if (k < 0) for (int i = 0; i < kindIds().size(); ++i) if (i != (int) Kind::Session && from.hasFileExtension (oldExtension ((Kind) i))) { k = i; break; }
+    if (k < 0 || k == (int) Kind::Session) return juce::Result::fail ("It is not clear what kind of preset this is.");
+    kind = (Kind) k; auto tree = juce::ValueTree::fromXml (*xml); juce::String unit;
+    if (kind == Kind::FxUnit) { const auto params = tree.getChildWithName ("Params"); for (int i = 0; i < kNumFx && unit.isEmpty(); ++i) if (params.getNumProperties() > 0 && params.getPropertyName (0).toString().startsWith (fxType (i).prefix)) unit = fxType (i).prefix; if (unit.isEmpty()) return juce::Result::fail ("It is not clear which effect this preset is for."); }
+    const auto dir = folder (kind, unit); if (auto r = dir.createDirectory(); r.failed()) return r;
+    const auto base = cleanName (from.getFileNameWithoutExtension()); name = base; if (name.isEmpty()) name = "Preset";
+    for (int i = 2; dir.getChildFile (name + extension (kind)).exists() || dir.getChildFile (name + oldExtension (kind)).exists(); ++i) name = base + " " + juce::String (i);      // never over one that is there
+    tree.setProperty ("version", xml->getIntAttribute ("version", 1), nullptr); head (tree, kind, name);       // its own layout number stays, so that it is read the way it was meant
+    auto out = tree.createXml(); return out != nullptr && out->writeTo (dir.getChildFile (name + extension (kind))) ? juce::Result::ok() : juce::Result::fail ("Could not write to " + dir.getFullPathName());
+}
 juce::Result PresetBank::save (Kind kind, const juce::String& rawName, const juce::String& category, const juce::String& tags, const juce::String& unit, bool withSequence)
 {
     const auto name = cleanName (rawName);
@@ -361,6 +399,7 @@ juce::Result PresetBank::save (Kind kind, const juce::String& rawName, const juc
     const auto dir = folder (kind, unit);
     if (auto r = dir.createDirectory(); r.failed()) return r;
     const auto file = dir.getChildFile (name + extension (kind));
+    head (tree, kind, name);
     auto xml = tree.createXml();
     if (xml == nullptr || ! xml->writeTo (file)) return juce::Result::fail ("Could not write to " + dir.getFullPathName());
     {   // it goes where the category says, also if one of this name was somewhere else before
@@ -379,7 +418,7 @@ juce::Result PresetBank::rename (Kind kind, const PresetInfo& p, const juce::Str
     if (name.isEmpty()) return juce::Result::fail ("Type the new name first.");
     const auto target = p.file.getSiblingFile (name + p.file.getFileExtension());
     if (target == p.file) return juce::Result::ok();
-    if (target.exists()) return juce::Result::fail ("A preset with that name already exists.");
+    if (target.exists() || p.file.getSiblingFile (name + extension (kind)).exists() || p.file.getSiblingFile (name + oldExtension (kind)).exists()) return juce::Result::fail ("A preset with that name already exists.");
     if (! p.file.moveFileTo (target)) return juce::Result::fail ("Could not rename the file.");
     const bool star = isFavourite (kind, p.name); follow (kind, unit, p.key(), "U/" + name); if (star) { toggleFavourite (kind, p.name); toggleFavourite (kind, name); }
     const auto from = kind == Kind::Patch ? SequenceFrom::sound : SequenceFrom::library;
@@ -432,12 +471,12 @@ juce::Result PresetBank::storeSequence (const PresetInfo& p)
     if (p.isFactory()) return juce::Result::fail ("Factory sounds cannot be changed.");
     if (proc.sequenceEmpty()) return juce::Result::fail ("There are no notes to keep.");
     auto xml = juce::parseXML (p.file); auto tree = xml != nullptr ? juce::ValueTree::fromXml (*xml) : juce::ValueTree(); if (! tree.hasType ("HypertranceSynth")) return juce::Result::fail ("That file could not be read.");
-    putSequence (tree, proc); xml = tree.createXml(); if (xml == nullptr || ! xml->writeTo (p.file)) return juce::Result::fail ("Could not write the file.");
+    putSequence (tree, proc); head (tree, Kind::Patch, p.name); xml = tree.createXml(); if (xml == nullptr || ! xml->writeTo (p.file.withFileExtension (extension (Kind::Patch)))) return juce::Result::fail ("Could not write the file.");
     if (p.name == proc.presetName) { proc.setSequenceOwned (true); proc.markSequenceClean (p.name, SequenceFrom::sound); }
     return juce::Result::ok();
 }
 
-static juce::String favouriteKey (Kind k) { return "favourites" + PresetBank::extension (k).replaceCharacter ('.', '_'); }
+static juce::String favouriteKey (Kind k) { return "favourites" + PresetBank::oldExtension (k).replaceCharacter ('.', '_'); }
 
 bool PresetBank::isFavourite (Kind k, const juce::String& name) const
 {

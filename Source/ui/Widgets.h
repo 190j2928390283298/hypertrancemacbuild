@@ -78,6 +78,7 @@ public:
     const theme::ModLook& modulation() const { return mod; }
     const ModTarget& targets() const { return target; }  // what can be patched to it
     bool isRound() const { return style == Round; }
+    int labelSource = 0;                                 // a macro: its name can be dragged onto a knob, as the labels of LFOs and envelopes can
     int tagAt (juce::Point<float>) const;                // the source whose tag is there, or 0. A tag can be dragged onto another knob
     std::function<juce::String()> readout;               // instead of the parameter's own text
     bool showValueAlways = false, labelPlate = false;             // labelPlate: caption on a black tag, for busy backgrounds
@@ -125,10 +126,26 @@ class Choice : public MenuBox
 public:
     Choice (Ui&, const juce::String& id);
     Choice (Ui&, const juce::String& generalId, const juce::StringArray& items);      // on a general 0..1 control
+protected:
+    std::unique_ptr<juce::ParameterAttachment> attachment;
 private:
     void attach (juce::RangedAudioParameter&, float steps);
-    std::unique_ptr<juce::ParameterAttachment> attachment;
 };
+
+// The target of a route: every target there is, with the controls of each effects unit under the name of its effect. The list
+// follows the rack, so the menu and the text in it always say what is moved now.
+class TargetChoice : public Choice, private Ticking
+{
+public:
+    TargetChoice (Ui&, const juce::String& paramId);
+    void showPopup() override { refresh(); Choice::showPopup(); }
+private:
+    Ui& ui; juce::RangedAudioParameter& param; juce::String shownFor;
+    void refresh();
+    void tick() override { if (ui.frame % 6 == 0 && ! isPopupActive()) refresh(); }
+};
+// Calls back for every target in menu order: the ones that never change with a heading, then unit by unit
+void forEachTarget (const Processor&, const std::function<void (int dest, const juce::String& name, const juce::String& group, int unit)>&);
 
 class Toggle : public juce::ToggleButton
 {

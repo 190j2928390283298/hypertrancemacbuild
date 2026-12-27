@@ -17,14 +17,14 @@ MatrixList::MatrixList (Ui& u, MatrixSelection& s) : Ticking (u), ui (u), select
     {
         auto& q = rows[(size_t) i];
         q.src = std::make_unique<Choice> (u, routing::id (i, "src"));
-        q.dst = std::make_unique<Choice> (u, routing::id (i, "dst"));
+        q.dst = std::make_unique<TargetChoice> (u, routing::id (i, "dst"));
         q.via = std::make_unique<Choice> (u, routing::id (i, "via"));
         q.src->getProperties().set ("prompt", "Choose a source"); q.dst->getProperties().set ("prompt", "Choose a target");
         q.via->setTooltip ("Optional. A second source that turns this modulation up and down, such as the mod wheel.");
         q.amount = std::make_unique<Knob> (u, routing::id (i, "amt"), "", Knob::Bar);
         q.amount->isDepth = true;
         q.amount->setTooltip ("How far the source moves the target. Right raises it, left lowers it. Double-click for 0, right-click to type a value.");
-        q.polarity = std::make_unique<Action> ("", "Both ways swings above and below the knob's setting. One way only pushes from the setting towards the amount.", [this, i] { routing::togglePolarity (ui.proc, i); });
+        q.polarity = std::make_unique<Action> ("", "Both ways swings above and below the knob's setting. One way only pushes from the setting toward the amount.", [this, i] { routing::togglePolarity (ui.proc, i); });
         q.remove = std::make_unique<Action> ("Clear", "Empty this row. Undo brings it back.", [this, i] { routing::disconnect (ui.proc, i); });
         for (auto* c : q.all()) { addAndMakeVisible (c); c->addMouseListener (this, true); }
     }
@@ -120,7 +120,7 @@ void MatrixList::paint (juce::Graphics& g)
 
     const float y = (float) (kTop + kNumMatrix * kRow) + 8;
     bool moved = false; for (const auto& q : rows) moved = moved || (q.shown.active() && q.shown.dst == wanted);
-    const auto hint = wanted > 0 && ! moved ? "Nothing moves " + choices::dests()[wanted] + " yet. Choose a source on any free row, then " + choices::dests()[wanted] + " as its target."
+    const auto hint = wanted > 0 && ! moved ? "Nothing moves " + ui.proc.destName (wanted) + " yet. Choose a source on any free row, then " + ui.proc.destName (wanted) + " as its target."
                     : used == 0 ? juce::String ("Choose a source and a target on any row. Then drag the amount: right raises the target, left lowers it.")
                                 : juce::String ("Drag an amount to the right to raise the target, or to the left to lower it. Double-click sets it to 0.");
     drawText (g, hint, { 14, y, 900, 14 }, 10, wanted > 0 && ! moved ? notice : read, juce::Justification::centredLeft);

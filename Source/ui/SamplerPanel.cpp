@@ -289,10 +289,10 @@ SamplerPanel::SamplerPanel (Ui& u)
     : Ticking (u), ui (u), on (u, "smp_on", "Sampler"), mode (u, "smp_mode", juce::StringArray { "One-shot", "Hold loop", "Granular" }), menu (u), play (u),
       presets ("Presets", "Sampler presets: the samples and every setting here.", [this] { if (ui.openBrowser) ui.openBrowser (Kind::Sampler, {}); }),
       edit ("Edit", "Open the full sampler: key and velocity zones, the large waveform, and every control.", [this] { if (ui.openSampleEditor) ui.openSampleEditor(); }),
-      screen (u, false), division (u, "smp_div")
+      track (u), screen (u, false), division (u, "smp_div")
 {
     on.getProperties().set ("power", true);
-    for (auto* c : std::initializer_list<juce::Component*> { &on, &mode, &menu, &play, &presets, &edit, &screen }) addAndMakeVisible (c);
+    for (auto* c : std::initializer_list<juce::Component*> { &on, &mode, &menu, &play, &presets, &edit, &track, &screen }) addAndMakeVisible (c);
     addChildComponent (division);
     for (const auto& k : kAll) { auto& knob = knobs[k.id]; knob = std::make_unique<Knob> (u, "smp_" + juce::String (k.id), k.name); addChildComponent (*knob); }
     setMouseClickGrabsKeyboardFocus (false);
@@ -301,7 +301,7 @@ void SamplerPanel::resized()
 {
     backdrop.invalidate(); const int w = getWidth();
     on.setBounds (5, 2, 104, 15); edit.setBounds (w - 46, 3, 42, 13); presets.setBounds (w - 108, 3, 60, 13); play.setBounds (w - 152, 3, 42, 13);
-    mode.setBounds (6, 19, 204, 18); menu.setBounds (214, 19, w - 220, 18); screen.setBounds (6, 40, w - 12, 50);
+    mode.setBounds (6, 19, 184, 18); menu.setBounds (193, 19, 124, 18); track.setBounds (320, 19, w - 326, 18); screen.setBounds (6, 40, w - 12, 50);
     arrange();
 }
 void SamplerPanel::arrange()
@@ -327,7 +327,7 @@ void SamplerPanel::tick()
         if (k->dormant == lit) { k->dormant = ! lit; k->repaint(); }
         if (std::abs (k->getAlpha() - a) > 0.01f) motion::fade (*k, a);
     }
-    for (juce::Component* c : { (juce::Component*) &mode, (juce::Component*) &menu, (juce::Component*) &division }) if (const float a = lit ? 1.0f : 0.45f; std::abs (c->getAlpha() - a) > 0.01f) motion::fade (*c, a);
+    for (juce::Component* c : { (juce::Component*) &mode, (juce::Component*) &menu, (juce::Component*) &track, (juce::Component*) &division }) if (const float a = lit ? 1.0f : 0.45f; std::abs (c->getAlpha() - a) > 0.01f) motion::fade (*c, a);
     lights.aim (0, lit ? 0.0f : 1.0f, motion::kLampOff, motion::kLampOn);
 }
 void SamplerPanel::paint (juce::Graphics& g)

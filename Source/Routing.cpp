@@ -84,15 +84,15 @@ juce::String range (int dst, float a)
     {
         case dPitch: case dPitch1: case dPitch2:             return text (a * std::abs (a) * 48.0f, "st");
         case dCut1: case dCut2: case dCut12: case dFxCut:    return text (a * 8.0f, "oct");
-        case dLfo1: case dLfo2:                              return text (a * 4.0f, "oct");
+        case dLfo1: case dLfo2: case dLfo3:                            return text (a * 4.0f, "oct");
         default: return {};
     }
 }
 
-juce::String describe (const Route& r)
+juce::String describe (const Processor& p, const Route& r)
 {
     const auto span = range (r.dst, r.amt);
-    return choices::sources()[r.src] + " > " + choices::dests()[r.dst] + "  " + percent (r.amt) + (span.isEmpty() ? juce::String() : " (" + span + ")")
+    return choices::sources()[r.src] + " > " + p.destName (r.dst) + "  " + percent (r.amt) + (span.isEmpty() ? juce::String() : " (" + span + ")")
          + (r.via > 0 ? ", via " + choices::sources()[r.via] : juce::String());
 }
 } // namespace ht::routing

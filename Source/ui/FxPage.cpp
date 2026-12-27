@@ -6,7 +6,7 @@ namespace ht
 using namespace theme;
 
 FxCard::FxCard (Ui& u, int index)
-    : Ticking (u), unit (index), ui (u), on (u, u.proc.fxOnId (index), {}), effect (u),
+    : Ticking (u), unit (index), ui (u), bandsPage ("Bands", "Show the controls of the three bands, or go back to the main ones.", [this] { showBands = ! showBands; rebuild(); }), on (u, u.proc.fxOnId (index), {}), effect (u),
       presets ("Presets", "Presets for this effect, and copy, paste and clear.", [this] { showPresets(); })
 {
     for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &effect, (juce::Component*) &presets }) addAndMakeVisible (c);
@@ -22,7 +22,7 @@ FxCard::FxCard (Ui& u, int index)
 
 void FxCard::rebuild()
 {
-    id = ui.proc.fxIn (unit); dist = id == fxDist ? (int) val ("type") : -1;
+    id = ui.proc.fxIn (unit); variant = variantNow(); const int dist = id == fxDist ? variant : -1;
     effect.setSelectedId (id + 1, juce::dontSendNotification);
     knobs.clear(); controls.clear(); distMenu = nullptr; division = nullptr; time = nullptr; last.clear(); grabbed = -1;
     on.setVisible (id != fxEmpty);
@@ -54,11 +54,25 @@ void FxCard::rebuild()
     else
     {
         static const std::map<int, std::vector<const char*>> order { { fxEq, { "lg", "mg", "hg", "mix", "lf", "mf", "hf", "mq" } }, { fxFilter, { "freq", "res", "mix" } }, { fxDelay, { "time", "fb", "tone", "mix" } }, { fxComp, { "thr", "ratio", "gain", "mix", "att", "rel" } } };
+        std::vector<const char*> shown; if (const auto o = order.find (id); o != order.end()) shown = o->second;
+        if (id == fxComp)
+        {
+            controls.add (distMenu = new MenuBox (ui)); addAndMakeVisible (distMenu); distMenu->setTitle ("Compressor mode"); int k = 0;
+            for (const auto& name : t.controls[(size_t) t.find ("mode")].items) distMenu->addItem (name, ++k);
+            distMenu->setSelectedId (variant + 1, juce::dontSendNotification); distMenu->setTooltip (helpFor ("fx_cmp_mode"));
+            distMenu->onChange = [this] { if (const int m = distMenu->getSelectedId() - 1; m >= 0 && m != (int) val ("mode")) ui.proc.setCompressorMode (unit, m); };
+            if (variant != cmClassic)
+            {
+                if (showBands) shown = { "la", "ma", "ha", "lx", "lg", "mg", "hg", "hx" };
+                else if (variant == cmOtt) shown = { "depth", "up", "down", "mix", "att", "rel", "out" }; else shown = { "thr", "ratio", "up", "down", "att", "rel", "out", "mix" };
+            }
+        }
         if (id == fxDelay) division = menu (t.find ("div")); else if (id == fxFilter) menu (t.find ("type"));
         if (id == fxDelay) for (auto* s : { "sync", "pp" }) { auto* b = new Toggle (ui, ui.proc.fxId (unit, t.find (s)), t.controls[(size_t) t.find (s)].label); b->setTooltip (helpFor (juce::String (t.prefix) + s)); controls.add (b); addAndMakeVisible (b); }
-        if (const auto o = order.find (id); o != order.end()) for (auto* s : o->second) { auto* k = knob (t.find (s), t.controls[(size_t) t.find (s)].label); if (id == fxDelay && time == nullptr) time = k; }
+        if (! shown.empty()) for (auto* s : shown) { auto* k = knob (t.find (s), t.controls[(size_t) t.find (s)].label); if (id == fxDelay && time == nullptr) time = k; }
         else for (int c = 0; c < (int) t.controls.size(); ++c) knob (c, t.controls[(size_t) c].label);
     }
+    bandsPage.setButtonText (showBands ? "Main" : "Bands"); if (id == fxComp && variant != cmClassic) addAndMakeVisible (bandsPage); else removeChildComponent (&bandsPage);
     if (getWidth() > 0) resized();
     repaint();
 }
@@ -68,22 +82,22 @@ void FxCard::resized()
     backdrop.invalidate();
     presets.setBounds (getWidth() - 62, 3, 58, 16);
     on.setBounds (29, 3, 18, 16); effect.setBounds (id == fxEmpty ? 30 : 48, 3, id == fxEmpty ? 150 : 132, 16);
-    auto r = getLocalBounds().withTrimmedTop (23).reduced (6, 0).withTrimmedBottom (6);
+    auto r = getLocalBounds().withTrimmedTop (22).reduced (6, 0).withTrimmedBottom (5);
     const bool compact = knobs.size() <= 4;                               // one row of knobs leaves room for a taller graph
-    graph = r.removeFromTop (id == fxEmpty ? r.getHeight() : compact ? (controls.isEmpty() ? 176 : 150) : controls.isEmpty() ? 128 : 106);
-    r.removeFromTop (6);
+    graph = r.removeFromTop (id == fxEmpty ? r.getHeight() : r.getHeight() - (compact ? 68 : 113) - (controls.isEmpty() ? 4 : 27));
+    r.removeFromTop (4);
     if (! controls.isEmpty())
     {
-        auto row = r.removeFromTop (20);
+        auto row = r.removeFromTop (19); if (bandsPage.getParentComponent() == this) bandsPage.setBounds (row.removeFromRight (62));
         if (controls.size() == 1) controls[0]->setBounds (row.withWidth (110));
         else if (controls.size() == 2) { controls[1]->setBounds (row.removeFromRight (52)); controls[0]->setBounds (row.withTrimmedRight (4).withWidth (124)); }
         else { controls[0]->setBounds (row.removeFromLeft (64)); row.removeFromLeft (4); controls[1]->setBounds (row.removeFromLeft (58)); controls[2]->setBounds (row); }
-        r.removeFromTop (6);
+        r.removeFromTop (4);
     }
     deck = r;
     const int n = knobs.size(); if (n == 0) return;
     const int perRow = n <= 4 ? n : 4, rows = (n + perRow - 1) / perRow;
-    const int w = r.getWidth() / perRow, h = r.getHeight() / rows, size = juce::jmin (w - 4, h - 16, rows == 1 ? 58 : 48);
+    const int w = r.getWidth() / perRow, h = r.getHeight() / rows, size = juce::jmin (w - 4, h - 14, rows == 1 ? 52 : 43);
     for (int i = 0; i < n; ++i)
     {
         const int inRow = i / perRow == rows - 1 && n % perRow ? n % perRow : perRow, off = (r.getWidth() - inRow * w) / 2;
@@ -117,7 +131,7 @@ void FxCard::showName()
 }
 void FxCard::tick()
 {
-    if (const int now = ui.proc.fxIn (unit); now != id || (now == fxDist && (int) val ("type") != dist)) rebuild();
+    if (const int now = ui.proc.fxIn (unit); now != id || variantNow() != variant) rebuild();
     showName();
     if (id == fxEmpty) return;
     std::vector<float> now { lit() ? 1.0f : 0.0f };
@@ -125,6 +139,7 @@ void FxCard::tick()
     if (id == fxDelay) now.push_back ((float) ui.proc.hostBpm());
     const bool moving = lit() && (id == fxChorus || id == fxFlanger || id == fxPhaser || (id == fxComp && ui.proc.activeVoices() > 0));
     if (moving) phase += (id == fxComp ? 0.0f : val ("rate")) / 30.0f;
+    if (id == fxComp && variant != cmClassic) for (int b = 0; b < 3; ++b) { const float v = lit() ? ui.proc.bandGain (unit, b) : 0.0f; meters[b] += (v - meters[b]) * 0.5f; if (std::abs (v - meters[b]) < 0.05f) meters[b] = v; now.push_back (meters[b]); }
     if (now == last && ! moving) return;
     last = now;
     repaint (graph);
@@ -143,6 +158,7 @@ juce::Array<juce::Point<float>> FxCard::handles() const
     auto y = [&r] (float db) { return r.getCentreY() - db / 20.0f * r.getHeight() * 0.5f; };
     using P = juce::Point<float>;
     if (id == fxEq) return { P (xForHz (r, val ("lf")), y (val ("lg"))), P (xForHz (r, val ("mf")), y (val ("mg"))), P (xForHz (r, val ("hf")), y (val ("hg"))) };
+    if (id == fxComp && variant != cmClassic) return { P (xForHz (r, val ("lx")), r.getBottom() - 8), P (xForHz (r, val ("hx")), r.getBottom() - 8) };
     if (id == fxFilter) return { P (xForHz (r, val ("freq")), r.getY() + r.getHeight() * (0.62f - 0.5f * val ("res"))) };
     return {};
 }
@@ -150,6 +166,7 @@ void FxCard::moveHandle (int i, juce::Point<float> p)
 {
     const auto r = graph.toFloat().reduced (4);
     auto set = [this] (const char* s, float v) { const int c = fxType (id).find (s); const auto& q = fxType (id).controls[(size_t) c]; ui.proc.setFxValue (unit, c, juce::jlimit (q.min, q.max, v)); };
+    if (id == fxComp) { set (i == 0 ? "lx" : "hx", hzForX (r, p.x)); return; }
     if (id == fxFilter) { set ("freq", hzForX (r, p.x)); set ("res", (0.62f - (p.y - r.getY()) / r.getHeight()) * 2); return; }
     static const char* f[] = { "lf", "mf", "hf" }; static const char* gain[] = { "lg", "mg", "hg" };
     set (f[i], hzForX (r, p.x)); set (gain[i], (r.getCentreY() - p.y) * 40.0f / r.getHeight());
@@ -251,10 +268,28 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
                 g.fillRect (r.getX() + x * r.getWidth(), r.getCentreY() - h * 0.5f, 1.7f, h);
             }
             g.setColour (volt.withMultipliedAlpha (lit ? 1.0f : 0.5f)); g.fillRect (r.getX() + 2, r.getY() + 3, 3.0f, r.getHeight() - 6);
+            if (std::abs (val ("lg")) + std::abs (val ("mg")) + std::abs (val ("hg")) > 0.05f)                 // its EQ, over the tail
+            {
+                Biquad b[3]; const float sr = 48000; b[0].shelf (250, val ("lg"), sr, false); b[1].peak (1000, 0.55f, val ("mg"), sr); b[2].shelf (4000, val ("hg"), sr, true);
+                plot ([&] (float t) { const float hz = 20 * std::pow (1000.0f, t); float m = 1; for (auto& q : b) m *= q.magnitude (hz, sr); return 0.5f + juce::Decibels::gainToDecibels (m) / 40.0f; }, hot.withAlpha (lit ? 0.9f : 0.4f), false);
+            }
             break;
         }
         case fxComp:
         {
+            if (variant != cmClassic)
+            {
+                // Each band as wide as the part of the spectrum it has: how far it is being pulled down or lifted right now
+                const float edge[4] = { r.getX(), xForHz (r, val ("lx")), xForHz (r, val ("hx")), r.getRight() }; const char* names[] = { "Low", "Mid", "High" }; const juce::Colour tint[] = { violet, ice, volt };
+                for (int b = 0; b < 3; ++b)
+                {
+                    const auto box = juce::Rectangle<float>::leftTopRightBottom (edge[b] + 1, r.getY(), edge[b + 1] - 1, r.getBottom()); const float h = juce::jlimit (-1.0f, 1.0f, meters[b] / 24) * r.getHeight() * 0.5f, mid = r.getCentreY(); const auto c = tint[b].withMultipliedAlpha (lit ? 1.0f : 0.5f);
+                    g.setColour (c.withMultipliedAlpha (0.10f)); g.fillRect (box); g.setColour (c.withMultipliedAlpha (0.65f)); g.fillRect (box.withY (h > 0 ? mid - h : mid).withHeight (std::abs (h))); g.setColour (c); g.fillRect (box.withY (mid - h - 0.5f).withHeight (1.5f));
+                    if (b > 0) { g.setColour (hot.withAlpha (0.55f)); g.fillRect (edge[b], r.getY(), 1.0f, r.getHeight()); }
+                    drawText (g, names[b], box.withHeight (12).translated (0, b == 0 ? 0.0f : 0.0f), 10, c, juce::Justification::centred, true);
+                }
+                break;
+            }
             const float thr = val ("thr"), slope = 1 / val ("ratio");
             plot ([] (float t) { return t; }, ice.withAlpha (0.2f), false);
             plot ([&] (float t) { const float in = -54 + 60 * t, out = in < thr ? in : thr + (in - thr) * slope; return (out + 54) / 60; }, line, false);
@@ -343,7 +378,7 @@ void FxCard::showPresets()
 FxPage::FxPage (Ui& u)
     : Ticking (u), ui (u),
       presets ("Chain presets", "Save and load the whole effects chain, including its order.", [this] { ui.openBrowser (Kind::FxChainKind, {}); }),
-      randomise ("Randomise", "Switch on a random set of effects with new settings.", [this] { ui.proc.randomise (Kind::FxChainKind); }),
+      randomise ("Randomize", "Switch on a random set of effects with new settings.", [this] { ui.proc.randomise (Kind::FxChainKind); }),
       reset ("Reset", "Put the original ten effects back in their original order, all switched off.", [this] { ui.proc.initialise (Kind::FxChainKind); }),
       bypass ("Switch all off", "Keep the settings but switch every effect off.", [this]
       {
@@ -374,7 +409,7 @@ FxPage::FxPage (Ui& u)
         };
     }
 }
-juce::Rectangle<int> FxPage::cell (int i) const { return { 3 + (i % 5) * 247, 38 + (i / 5) * 311, 246, 309 }; }
+juce::Rectangle<int> FxPage::cell (int i) const { return { 3 + (i % 5) * 247, 27 + (i / 5) * 219, 246, 218 }; }
 
 void FxPage::layoutCards (bool animate)
 {
@@ -390,7 +425,7 @@ void FxPage::layoutCards (bool animate)
 void FxPage::resized()
 {
     backdrop.invalidate();
-    presets.setBounds (12, 9, 106, 21); randomise.setBounds (120, 9, 88, 21); bypass.setBounds (210, 9, 108, 21); reset.setBounds (320, 9, 58, 21);
+    presets.setBounds (12, 6, 106, 17); randomise.setBounds (120, 6, 88, 17); bypass.setBounds (210, 6, 108, 17); reset.setBounds (320, 6, 58, 17);
     layoutCards (false);
 }
 void FxPage::tick() { if (dragging == nullptr && ui.proc.getFxOrder() != order) { order = ui.proc.getFxOrder(); layoutCards (isShowing()); } }
@@ -400,13 +435,13 @@ void FxPage::paint (juce::Graphics& g)
     backdrop.draw (g, *this, [this] (juce::Graphics& b)
     {
         page (b, getLocalBounds().toFloat());
-        const juce::Rectangle<float> bar (4, 4, 1232, 31);
+        const juce::Rectangle<float> bar (4, 3, 1232, 23);
         plate (b, bar);
-        well (b, { 9, 7, 372, 25 });
-        const juce::Rectangle<float> pane (386, 7, 846, 25);
+        well (b, { 9, 5, 372, 19 });
+        const juce::Rectangle<float> pane (386, 5, 846, 19);
         drawPane (b, Pane::fxBar, pane);
         bevel (b, pane, false);
-        drawText (b, "Any effect fits in any unit. Signal runs in number order. Drag a window by its title bar to move it.", pane.reduced (10, 0), 10, chrome, juce::Justification::centredRight, true);
+        drawText (b, "Signal runs in number order. Drag a title bar to move a window. Drag an LFO, envelope or macro label onto any knob.", pane.reduced (10, 0), 10, chrome, juce::Justification::centredRight, true);
         for (int i = 0; i < kNumFx; ++i)
         {
             const auto r = cell (i).toFloat().reduced (1);

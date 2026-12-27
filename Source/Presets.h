@@ -24,7 +24,8 @@ public:
 
     // `unit` is the effect prefix (for example "fx_dly_") when kind is FxUnit.
     std::vector<PresetInfo> list (Kind, const juce::String& unit = {}) const;
-    bool load (Kind, const PresetInfo&, const juce::String& unit = {});
+    bool load (Kind, const PresetInfo&, const juce::String& unit = {});       // if it could not be read, `trouble` says why
+    juce::String trouble;
 
     // A patch can have a sequence: saved in its file or, for the factory's, a pattern written for it. Loading the patch loads
     // that too. Without one, the sequence of the previous patch is cleared if it belonged to that patch, and stays otherwise.
@@ -57,7 +58,12 @@ public:
     bool hasOrder (Kind, const juce::String& view, const juce::String& unit = {}) const;
 
     static juce::File folder (Kind, const juce::String& unit = {});
-    static juce::String extension (Kind);
+    static juce::String extension (Kind);                 // .hrt for everything that is saved
+    static juce::String oldExtension (Kind);              // what versions up to 11 wrote. Those files are read as they are and never changed
+    juce::Result bringIn (const juce::File&, juce::String& name, Kind& kind);       // copies a preset file from anywhere into the library, in the present format
+    juce::Result sendOut (Kind, const PresetInfo&, const juce::File&) const;       // writes a copy anywhere, in the present format
+    static juce::Result readable (const juce::XmlElement*);     // can this version read it?
+    bool hasOlderCopy (Kind, const PresetInfo&, const juce::String& unit = {}) const;
     static juce::ValueTree factoryTree (Kind, int index, const juce::String& unit, juce::StringArray* problems = nullptr);
     static juce::ValueTree treeFor (Kind, const juce::String& name, const juce::String& category, const juce::String& body, const juce::String& unit, juce::StringArray* problems = nullptr);      // body: as in FactoryPresets.h
     static int factoryCount (Kind);

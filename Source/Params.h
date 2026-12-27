@@ -67,6 +67,9 @@ namespace choices
         for (const char* what : { " main", " mix" }) for (int i = 0; i < kNumFx; ++i) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + i)) + what);
         d.addArray ({ "Core X", "Core Y", "Core amount", "Core tune" });
         d.addArray ({ "LFO 3 rate", "Smp level", "Smp pan", "Smp pitch", "Smp pos", "Smp size", "Smp density", "Smp spray", "Smp random", "Smp detune", "Smp spread", "Smp scan" });
+        // Every control of every effects unit (version 12). What control 5 of unit C is depends on the effect in it: see fxDest and destName
+        for (int u = 0; u < kNumFx; ++u) for (int c = 0; c < kFxControls; ++c) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + u)) + " control " + juce::String (c + 1));
+        d.add ("Drive 2");
         return d;
     }
 }
@@ -85,7 +88,15 @@ enum Dest { dOff, dPitch, dPitch1, dPitch2, dPos1, dPos2, dLvl1, dLvl2, dPan1, d
             dFm, dRing, dSub, dNoise, dCut1, dCut2, dCut12, dRes1, dRes2, dDrive1, dAmp, dPan, dLfo1, dLfo2,
             dDist, dFxCut, dDelayMix, dRevMix, dWidth,        // these five move every effect of their kind
             dFxMain, dFxMix = dFxMain + 10, dCoreX = dFxMix + 10, dCoreY, dCoreAmt, dCoreTune,
-            dLfo3, dSmpLevel, dSmpPan, dSmpPitch, dSmpPlace, dSmpSize, dSmpDens, dSmpSpray, dSmpGrainPitch, dSmpDetune, dSmpSpread, dSmpSpeed, kNumDests };      // dFxMain + 0 is unit A
+            dLfo3, dSmpLevel, dSmpPan, dSmpPitch, dSmpPlace, dSmpSize, dSmpDens, dSmpSpray, dSmpGrainPitch, dSmpDetune, dSmpSpread, dSmpSpeed,
+            dFxControl, dDrive2 = dFxControl + kNumFx * kFxControls, kNumDests };      // dFxMain + 0 is unit A. dFxControl + letter * kFxControls + control
+
+// The target that moves one control of a unit that holds the effect `id`, or dOff for switches and lists. The two that existed before version 12 keep their old target
+inline int fxDest (int letter, int id, int control)
+{
+    const auto& t = fxType (id); if (control < 0 || control >= (int) t.controls.size() || t.controls[(size_t) control].type != FxControl::Float) return dOff;
+    return control == t.main ? dFxMain + letter : control == t.mix ? dFxMix + letter : dFxControl + letter * kFxControls + control;
+}
 
 struct ParamDef
 {
@@ -137,7 +148,7 @@ void forEachParam (Patch& p, F&& f)
     ch ("sub_oct", "Sub octave", p.subOct, { "-1 oct", "-2 oct" }, 0);
     ch ("sub_wave", "Sub wave", p.subWave, { "Sine", "Square" }, 0);
     fl ("noise_level", "Noise level", p.noiseLevel, 0, 1, 0);
-    fl ("noise_colour", "Noise colour", p.noiseColour, 0, 1, 0.8f);
+    fl ("noise_colour", "Noise color", p.noiseColour, 0, 1, 0.8f);
     fl ("analog", "Analog drift", p.analog, 0, 1, 0.1f);
 
     for (int i = 0; i < 2; ++i)
@@ -205,19 +216,19 @@ void forEachParam (Patch& p, F&& f)
     ch ("quality", "Oversampling", p.quality, { "1x", "2x", "4x" }, 1);
 
     // The ten effects. Their controls come from the table in FxSpec.h, the newer ones at the end of the list.
-    auto effect = [&] (int unit, bool onlyNew)
+    auto effect = [&] (int unit, int since)
     {
         const auto& t = fxType (unit);
-        if (! onlyNew) bo (S (t.prefix) + "on", S (t.hostName) + " On", p.homeOn[unit], false);
+        if (since == 1) bo (S (t.prefix) + "on", S (t.hostName) + " On", p.homeOn[unit], false);
         for (size_t i = 0; i < t.controls.size(); ++i)
         {
             const auto& c = t.controls[i];
-            if ((c.version > 1) != onlyNew) continue;
+            if (c.version != since) continue;
             const auto kind = c.type == FxControl::Float ? ParamDef::Float : c.type == FxControl::Choice ? ParamDef::Choice : ParamDef::Bool;
             f (ParamDef { S (t.prefix) + c.id, S (t.hostName) + " " + c.name, kind, c.min, c.max, c.def, c.centre, c.items, version }, p.home[unit][i]);
         }
     };
-    for (int i = 0; i < kNumFx; ++i) effect (i, false);
+    for (int i = 0; i < kNumFx; ++i) effect (i, 1);
 
     ch ("seq_mode", "Sequencer Mode", p.seq.mode, { "Off", "Sequencer", "Arpeggiator" }, 0);
     ch ("seq_rate", "Sequencer Rate", p.seq.rate, { "1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32" }, 3);
@@ -259,20 +270,20 @@ void forEachParam (Patch& p, F&& f)
     fl ("core_out", "Core Output", p.core.out, -24, 12, 0);
     ch ("core_place", "Core Position", p.core.place, { "Before effects", "After effects" }, 0);
 
-    for (int i = 0; i < kNumFx; ++i) effect (i, true);
+    for (int i = 0; i < kNumFx; ++i) effect (i, 3);
     for (int i = 0; i < kNumFx; ++i)
     {
         const int u = kDefaultFxOrder[(size_t) i]; auto& q = p.unit[u];
         const S k = "fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_", n = "FX " + unitName (u) + " ";
         ch (k + "type", n + "Effect", q.type, [] { auto names = fxNames(); names.move (fxEmpty, 0); return names; }(), 1 + u);
         bo (k + "on", n + "On", q.on, false);
-        for (int c = 0; c < kFxControls; ++c) fl (k + "c" + S (c + 1), n + "Control " + S (c + 1), q.c[c], 0, 1, 0.5f);
+        for (int c = 0; c < kFirstFxControls; ++c) fl (k + "c" + S (c + 1), n + "Control " + S (c + 1), q.c[c], 0, 1, 0.5f);
     }
 
     ch ("voice_steal", "Voice stealing", p.voicing.steal, { "Oldest", "Quietest", "Keep lowest", "Keep all" }, 0);
     ch ("voice_alloc", "Repeated notes", p.voicing.alloc, { "Reuse voice", "New voice" }, 0);
     ch ("mono_priority", "Mono priority", p.voicing.priority, { "Last note", "Highest", "Lowest" }, 0);
-    ch ("uni_curve", "Unison spacing", p.voicing.uniCurve, { "Natural", "Even", "Tight centre" }, 0);
+    ch ("uni_curve", "Unison spacing", p.voicing.uniCurve, { "Natural", "Even", "Tight center" }, 0);
     ch ("uni_stereo", "Unison stereo", p.voicing.uniStereo, { "Alternate", "Fan" }, 0);
     ch ("glide_mode", "Glide mode", p.voicing.glideMode, { "Always", "Overlapping notes" }, 0);
     ch ("glide_type", "Glide type", p.voicing.glideType, { "Same time", "Same speed" }, 0);
@@ -333,5 +344,14 @@ void forEachParam (Patch& p, F&& f)
     adsr ("smp_", "Sampler Envelope ", q.amp, 0.001f, 0.4f, 1.0f, 0.15f);
     bo ("smp_let_go", "Sampler One-shot stops with the key", q.letGo, false);
     ch ("voice_fresh", "Notes taking over a voice", p.voicing.fresh, { "Carry on", "Start fresh" }, 0);
+
+    // Version 12: the reverb's EQ, the compressor's bands, and room in every unit for effects with more controls
+    version = 6;
+    for (int i = 0; i < kNumFx; ++i) effect (i, 6);
+    for (int i = 0; i < kNumFx; ++i)
+    {
+        const int u = kDefaultFxOrder[(size_t) i];
+        for (int c = kFirstFxControls; c < kFxControls; ++c) fl ("fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_c" + S (c + 1), "FX " + unitName (u) + " Control " + S (c + 1), p.unit[u].c[c], 0, 1, 0.5f);
+    }
 }
 } // namespace ht

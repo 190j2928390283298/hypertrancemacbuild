@@ -159,7 +159,7 @@ void Intro::scene (juce::Graphics& g, float W, float H, double t)
             juce::Path star; star.addStar ({ x, y }, 4, 2.0f * u, 210 * u * f); g.fillPath (star);
         }
 
-        const juce::String sub ("Wavetable synthesiser");
+        const juce::String sub ("Wavetable synthesizer");
         const auto shown = sub.substring (0, (int) (ramp (since, 0.35, 0.85) * (float) sub.length() + 0.5f));
         const juce::Rectangle<float> tag (c.x - 490 * u, full.getBottom() + 12 * u, 330 * u, 30 * u);
         if (shown.isNotEmpty()) { g.setColour (ground.withAlpha (0.85f)); g.fillRect (tag); g.setColour (volt); g.fillRect (tag.withWidth (6 * u)); drawText (g, shown, tag.withTrimmedLeft (16 * u), 20, juce::Colours::white, juce::Justification::centredLeft, true); }

@@ -616,7 +616,7 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
                             + q.key * (v.pitch - 60.0f) / 12.0f;
             auto& flt = bank[f];
             flt.set (q.cutoff * std::exp2 (juce::jlimit (-12.0f, 12.0f, oct)), clamp01 (q.res + mod[dRes1 + f]), sr);
-            const float drive = clamp01 (q.drive + (f == 0 ? mod[dDrive1] : 0.0f));
+            const float drive = clamp01 (q.drive + mod[f == 0 ? dDrive1 : dDrive2]);
             const float pre = 1.0f + drive * drive * 11.0f, post = 1.0f / (1.0f + drive * 1.6f);
             const int type = (int) q.type;
             const float* inL = serialL; const float* inR = serialR;

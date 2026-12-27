@@ -9,7 +9,7 @@ namespace
 {
     // Layout constants, in the 1240 x 660 page space.
     constexpr float kHubX = 620, kHubY = 176;
-    constexpr int kRouterY = 338, kModY = 468;
+    constexpr int kRouterY = 338, kModY = 468 - ModDeck::kTop;       // the second on the deck
     juce::Rectangle<float> envArea (int i) { const float x[] = { 460, 696, 932 }, w[] = { 232, 232, 304 }; return { x[i], (float) kModY, w[i], 188 }; }
     const char* const kRoles[] = { "Env 1 // Volume", "Env 2 // Filter", "Env 3 // Free" };
     const juce::Rectangle<float> bayArea (int i) { return { 4, 4.0f + (float) i * 167, 444, 163 }; }
@@ -40,7 +40,7 @@ OscPage::OscPage (Ui& u) : Ticking (u), ui (u)
 
     fm = make<Knob> (u, "fm", "FM");          ring = make<Knob> (u, "ring", "Ring");
     sub = make<Knob> (u, "sub_level", "Sub");     noise = make<Knob> (u, "noise_level", "Noise");
-    colour = make<Knob> (u, "noise_colour", "Colour"); analog = make<Knob> (u, "analog", "Drift");
+    colour = make<Knob> (u, "noise_colour", "Color"); analog = make<Knob> (u, "analog", "Drift");
     sync = make<Toggle> (u, "sync", "Sync");
     subOct = make<Choice> (u, "sub_oct");         subWave = make<Choice> (u, "sub_wave");
     mode = make<Segments> (u, "voice_mode", juce::StringArray { "Poly", "Mono", "Legato" }, false, 1);
@@ -50,26 +50,14 @@ OscPage::OscPage (Ui& u) : Ticking (u), ui (u)
     scope = make<Scope> (u);
     volume = make<Knob> (u, "volume", "Volume");
     oscPresets = make<Action> ("Presets", "Save and load the oscillator section on its own.", [this] { ui.openBrowser (Kind::Osc, {}); });
-    oscRandom = make<Action> ("Randomise", "New oscillator settings. The filter, envelopes and effects stay as they are.", [this] { ui.proc.randomise (Kind::Osc); });
+    oscRandom = make<Action> ("Randomize", "New oscillator settings. The filter, envelopes and effects stay as they are.", [this] { ui.proc.randomise (Kind::Osc); });
 
     for (int i = 0; i < kNumMatrix; ++i)
     {
         const auto k = "mx" + juce::String (i + 1) + "_";
-        slot[i] = { make<Choice> (u, k + "dst"), make<Choice> (u, k + "via"), make<Choice> (u, k + "src"), make<Knob> (u, k + "amt", "", Knob::Fader) };
+        slot[i] = { make<TargetChoice> (u, k + "dst"), make<Choice> (u, k + "via"), make<Choice> (u, k + "src"), make<Knob> (u, k + "amt", "", Knob::Fader) };
     }
-    for (int i = 0; i < 3; ++i)
-    {
-        const auto k = "l" + juce::String (i + 1) + "_";
-        lfo[i] = { make<LfoScreen> (u, i), make<ShapeMenu> (u, i), make<Action> ("Edit", "Draw the shape: points, curves and steps.", [this, i] { ui.openLfoEditor (i); }), make<Knob> (u, k + "rate", "Rate"), make<Choice> (u, k + "div"),
-                   make<Toggle> (u, k + "sync", "Sync"), make<Toggle> (u, k + "retrig", "Retrig"), make<Knob> (u, k + "delay", "Fade in"), make<Knob> (u, k + "phase", "Phase") };
-        const auto e = "e" + juce::String (i + 1) + "_";
-        env[i].screen = make<EnvScreen> (u, i);
-        for (const auto& [id, name] : { std::pair ("delay", "Delay"), std::pair ("a", "A"), std::pair ("hold", "Hold"), std::pair ("d", "D"), std::pair ("s", "S"), std::pair ("r", "R") })
-            if (i == 2 || juce::String (id).length() == 1) env[i].faders.add (make<Knob> (u, e + id, name, Knob::Fader));
-    }
-    loop = make<Toggle> (u, "e3_loop", "Loop");
     smp = make<SamplerPanel> (u);
-    for (int i = 0; i < 3; ++i) { frames[i] = make<SourceFrame> (u, 1 + i, 14 + (int) std::ceil (textWidth ("LFO " + juce::String (i + 1), 10, true)) + 4, 2); frames[3 + i] = make<SourceFrame> (u, 4 + i, 14 + (int) std::ceil (textWidth (kRoles[i], 10, true)) + 4, i == 2 ? 66 : 2); }
     more = make<Action> ("11-16", "Show the later routes. Every route is also on the Matrix tab.", [this] { firstRoute = firstRoute > 0 ? 0 : kNumMatrix - kFirstRoutes; layoutRouter(); });
     layoutRouter();
 }
@@ -99,12 +87,7 @@ void OscPage::tick()
     for (int i = kFirstRoutes; i < kNumMatrix; ++i) later = later || routing::get (ui.proc, i).active();
     if (more->isVisible() != later) more->setVisible (later);
 
-    // Synced LFOs show a division menu in place of the rate knob; unused router slots dim.
-    for (int i = 0; i < 3; ++i)
-    {
-        const bool s = ui.proc.value ("l" + juce::String (i + 1) + "_sync") > 0.5f;
-        lfo[i].rate->setVisible (! s); lfo[i].div->setVisible (s);
-    }
+    // Unused router slots dim.
     for (int i = 0; i < kNumMatrix; ++i)
     {
         const float a = routing::get (ui.proc, i).active() ? 1.0f : 0.5f;
@@ -200,29 +183,6 @@ void OscPage::resized()
 
     layoutRouter();
 
-    for (int i = 0; i < 3; ++i)
-    {
-        frames[i]->setBounds (4 + i * 152, kModY, 148, 188); frames[3 + i]->setBounds (envArea (i).toNearestInt());
-        juce::Rectangle<int> r (4 + i * 152 + 6, kModY + 19, 136, 166);
-        auto top = r.removeFromTop (18); lfo[i].edit->setBounds (top.removeFromRight (34)); top.removeFromRight (2); lfo[i].shape->setBounds (top);
-        r.removeFromTop (3); lfo[i].screen->setBounds (r.removeFromTop (54)); r.removeFromTop (5);
-        const auto row = r.removeFromTop (62); Knob* three[] = { lfo[i].rate, lfo[i].fade, lfo[i].phase };
-        for (int k = 0; k < 3; ++k) three[k]->setBounds (row.getX() + k * 45, row.getY(), 46, 62);
-        lfo[i].div->setBounds (lfo[i].rate->getBounds().withSizeKeepingCentre (46, 18));
-        r.removeFromTop (5);
-        lfo[i].sync->setBounds (r.removeFromLeft (66).withHeight (18));
-        lfo[i].retrig->setBounds (r.withHeight (18));
-    }
-    for (int i = 0; i < 3; ++i)
-    {
-        const auto w = envArea (i).toNearestInt();
-        auto r = w.withTrimmedTop (19).reduced (6, 0).withTrimmedBottom (4);
-        if (i == 2) loop->setBounds (w.getRight() - 62, w.getY() + 2, 56, 15);
-        env[i].screen->setBounds (r.removeFromTop (62));
-        r.removeFromTop (5);
-        const int fw = r.getWidth() / env[i].faders.size();
-        for (auto* f : env[i].faders) f->setBounds (r.removeFromLeft (fw));
-    }
 }
 
 void OscPage::paint (juce::Graphics& g)
@@ -288,6 +248,65 @@ void OscPage::paintBackground (juce::Graphics& g)
         for (int k = 0; k < 3; ++k) drawText (g, names[k], { x + 1, y + 1 + 34 * (float) k, 60, 10 }, 10, k == 0 ? ice : faint, juce::Justification::centredLeft);
     }
 
+}
+
+// -------------------------------------------------------- LFOs and envelopes
+ModDeck::ModDeck (Ui& u) : Ticking (u), ui (u)
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto k = "l" + juce::String (i + 1) + "_";
+        lfo[i] = { make<LfoScreen> (u, i), make<ShapeMenu> (u, i), make<Action> ("Edit", "Draw the shape: points, curves and steps.", [this, i] { ui.openLfoEditor (i); }), make<Knob> (u, k + "rate", "Rate"), make<Choice> (u, k + "div"),
+                   make<Toggle> (u, k + "sync", "Sync"), make<Toggle> (u, k + "retrig", "Retrig"), make<Knob> (u, k + "delay", "Fade in"), make<Knob> (u, k + "phase", "Phase") };
+        const auto e = "e" + juce::String (i + 1) + "_";
+        env[i].screen = make<EnvScreen> (u, i);
+        for (const auto& [id, name] : { std::pair ("delay", "Delay"), std::pair ("a", "A"), std::pair ("hold", "Hold"), std::pair ("d", "D"), std::pair ("s", "S"), std::pair ("r", "R") })
+            if (i == 2 || juce::String (id).length() == 1) env[i].faders.add (make<Knob> (u, e + id, name, Knob::Fader));
+    }
+    loop = make<Toggle> (u, "e3_loop", "Loop");
+    for (int i = 0; i < 3; ++i) { frames[i] = make<SourceFrame> (u, 1 + i, 14 + (int) std::ceil (textWidth ("LFO " + juce::String (i + 1), 10, true)) + 4, 2); frames[3 + i] = make<SourceFrame> (u, 4 + i, 14 + (int) std::ceil (textWidth (kRoles[i], 10, true)) + 4, i == 2 ? 66 : 2); }
+}
+void ModDeck::tick()
+{
+    if (! isShowing()) return;
+    for (int i = 0; i < 3; ++i)                              // synced LFOs show a division menu in place of the rate knob
+    {
+        const bool s = ui.proc.value ("l" + juce::String (i + 1) + "_sync") > 0.5f;
+        lfo[i].rate->setVisible (! s); lfo[i].div->setVisible (s);
+    }
+}
+void ModDeck::resized()
+{
+    backdrop.invalidate();
+    for (int i = 0; i < 3; ++i)
+    {
+        frames[i]->setBounds (4 + i * 152, kModY, 148, 188); frames[3 + i]->setBounds (envArea (i).toNearestInt());
+        juce::Rectangle<int> r (4 + i * 152 + 6, kModY + 19, 136, 166);
+        auto top = r.removeFromTop (18); lfo[i].edit->setBounds (top.removeFromRight (34)); top.removeFromRight (2); lfo[i].shape->setBounds (top);
+        r.removeFromTop (3); lfo[i].screen->setBounds (r.removeFromTop (54)); r.removeFromTop (5);
+        const auto row = r.removeFromTop (62); Knob* three[] = { lfo[i].rate, lfo[i].fade, lfo[i].phase };
+        for (int k = 0; k < 3; ++k) three[k]->setBounds (row.getX() + k * 45, row.getY(), 46, 62);
+        lfo[i].div->setBounds (lfo[i].rate->getBounds().withSizeKeepingCentre (46, 18));
+        r.removeFromTop (5);
+        lfo[i].sync->setBounds (r.removeFromLeft (66).withHeight (18));
+        lfo[i].retrig->setBounds (r.withHeight (18));
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto w = envArea (i).toNearestInt();
+        auto r = w.withTrimmedTop (19).reduced (6, 0).withTrimmedBottom (4);
+        if (i == 2) loop->setBounds (w.getRight() - 62, w.getY() + 2, 56, 15);
+        env[i].screen->setBounds (r.removeFromTop (62));
+        r.removeFromTop (5);
+        const int fw = r.getWidth() / env[i].faders.size();
+        for (auto* f : env[i].faders) f->setBounds (r.removeFromLeft (fw));
+    }
+}
+void ModDeck::paint (juce::Graphics& all)
+{
+    backdrop.draw (all, *this, [this] (juce::Graphics& g)
+    {
+        page (g, { 0, -(float) kTop, (float) getWidth(), 660 });       // the same background as the page it lies on
     for (int i = 0; i < 3; ++i)
     {
         const juce::Rectangle<float> r (4 + (float) i * 152, (float) kModY, 148, 188);
@@ -301,5 +320,6 @@ void OscPage::paintBackground (juce::Graphics& g)
         if (i == 2) titleSlot (g, { r.getRight() - 66, r.getY() + 4, 60.0f, 11.0f });
         well (g, r.withTrimmedTop (84).reduced (4, 0).withTrimmedBottom (4));
     }
+    });
 }
 } // namespace ht

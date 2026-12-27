@@ -23,7 +23,7 @@ double Sequencer::stepBeats (int rate)
 void Sequencer::reset()
 {
     numEvents = numKeys = arpIndex = 0;
-    beat = origin = 0; sinceRestart = sinceStep = 1.0e9; lastStep = -1;
+    beat = origin = expected = 0; done = -1.0e9; running = false; sinceRestart = sinceStep = 1.0e9; lastStep = -1;
     mode = Off;
     uiStep = -1;
 }
@@ -133,15 +133,15 @@ void Sequencer::advance (juce::MidiBuffer& out, int from, int to, double bpm, co
 {
     if (to <= from) return;
     const double spb = sr * 60.0 / bpm, end = beat + (to - from) / spb, len = stepBeats ((int) p.seq.rate);
-    // Positions are rounded, by hosts as well. A step belongs to a stretch when it begins at most half a sample before it,
-    // and to the next one otherwise, so that none is left out or played twice where two stretches meet.
-    const double slack = 0.5 / spb;
+    // A step belongs to this stretch when it begins after everything that has had its turn and before the stretch ends, give or
+    // take half a sample, or a whole one where the song may jump back between two samples.
+    const double slack = edge / spb;
     if (numKeys > 0)
         for (auto k = (juce::int64) std::floor (beat / len) - 1; ; ++k)
         {
             const double start = stepStart (k, len, p.seq.swing);
-            if (start >= end - slack) break;
-            if (start < beat - slack || (k == lastStep && sinceStep < 0.5 * len * spb)) continue;
+            if (start >= juce::jmin (end, limit) - slack) break;
+            if (start < done || (k == lastStep && sinceStep < 0.5 * len * spb)) continue;
             const int at = juce::jlimit (0, to - from - 1, (int) std::ceil ((start - beat) * spb - 1.0e-4));
             emitDue (out, from, from + at);                       // events count down from the segment start
             trigger (out, k, from + at, spb, p, pat);
@@ -150,11 +150,11 @@ void Sequencer::advance (juce::MidiBuffer& out, int from, int to, double bpm, co
         }
     emitDue (out, from, to);
     sinceStep += to - from;
-    beat = end;
+    beat = end; done = juce::jmax (done, end - slack);
 }
 
 void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int numSamples,
-                         double bpm, double ppq, bool playing, const Patch& p, const Pattern& pat)
+                         double bpm, double ppq, bool playing, const Patch& p, const Pattern& pat, Loop loop)
 {
     const int wanted = (int) p.seq.mode;
     if (wanted != mode)
@@ -167,7 +167,7 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
     }
     if (mode == Off)
     {
-        out.addEvents (in, 0, numSamples, 0);
+        out.addEvents (in, 0, numSamples, 0); running = false;
         return;
     }
     if (p.seq.latch < 0.5f)                                       // latch switched off: forget released keys
@@ -178,9 +178,46 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
     }
     const double spb = sr * 60.0 / bpm;
     const bool restarts = p.seq.retrig > 0.5f;
+    edge = playing && ! restarts ? 1.0 : 0.5; const double slack = edge / spb;
     if (! restarts || ! playing) origin = 0;
-    if (playing) beat = ppq - origin;
-    auto forward = [&] (int from, int to) { advance (out, from, to, bpm, p, pat); sinceRestart += to - from; };
+    if (playing)
+    {
+        // Is this where the last block ended? Hosts round their positions, some of them coarsely, so a hundredth of a second
+        // either way is still the same place. Anything else is a jump: the song was moved, or it repeats a part.
+        const double off = ppq - expected; const bool jumped = ! running || std::abs (off) * spb > 0.01 * sr;
+        if (jumped && running && restarts)
+        {
+            // The pattern belongs to the key that started it and not to a place in the song. The song may repeat one bar as
+            // often as it likes: the pattern goes on to its end.
+            origin += off; beat = ppq - origin;
+        }
+        else
+        {
+            beat = ppq - origin;
+            if (jumped || beat < done - 0.02 * sr / spb)              // the second: the last block ended on the very sample where the repeat ends
+            {
+                done = beat - slack;
+                // A host that repeats a part may only say so a few samples late. A step it has passed over is still played.
+                const double len = stepBeats ((int) p.seq.rate); const auto k = (juce::int64) std::floor (beat / len); const double late = beat - stepStart (k, len, p.seq.swing);
+                if (running && numKeys > 0 && late >= 0 && late * spb < 0.02 * sr && late < 0.4 * len && sinceStep > 0.5 * len * spb) done = beat - late - slack;
+                // Or it says so a few samples early, when the step at the end of the part has just been played: the one at its beginning is the same moment
+                else if (running && sinceStep < 0.02 * sr) for (auto n = k; n <= k + 1; ++n) if (const double start = stepStart (n, len, p.seq.swing); start >= done && sinceStep + (start - beat) * spb < 0.02 * sr) done = start + slack;
+            }
+        }
+    }
+    else if (running) done = beat - slack;                         // the song has just stopped and the pattern runs on by itself
+    running = playing; expected = ppq + numSamples / spb;
+    const bool repeats = playing && ! restarts && loop.to - loop.from > 1.0e-6 && ppq < loop.to; if (repeats && expected > loop.to) expected = loop.from + std::fmod (expected - loop.to, loop.to - loop.from);
+    auto forward = [&] (int from, int to)
+    {
+        // Following the song, with its repeat inside this block
+        if (repeats) while (beat + (to - from) / spb > loop.to + slack && beat < loop.to)
+        {
+            const int at = juce::jlimit (from, to, from + (int) std::ceil ((loop.to - beat) * spb - 1.0e-4)); const double over = beat + (at - from) / spb - loop.to;
+            limit = loop.to; advance (out, from, at, bpm, p, pat); limit = 1.0e18; sinceRestart += at - from; beat = loop.from + over; done = loop.from + (sinceStep < 0.005 * sr ? slack : -slack); from = at; lastStep = -1;        // a host that wavers there may have passed this point a moment ago
+        }
+        advance (out, from, to, bpm, p, pat); sinceRestart += to - from;
+    };
 
     int pos = 0;
     for (const auto meta : in)
@@ -217,14 +254,14 @@ void Sequencer::process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int 
                 {
                     if (pos < numSamples || ! playing) { releaseAll (out, juce::jmin (pos, numSamples - 1)); }
                     if (playing) origin += beat;
-                    beat = 0; arpIndex = 0; sinceRestart = 0; lastStep = -1;
+                    beat = 0; done = -slack; arpIndex = 0; sinceRestart = 0; lastStep = -1;
                 }
             }
             else if (starting)
             {
                 arpIndex = 0;
                 lastStep = -1;
-                if (! playing) beat = 0;                          // free-running: the pattern starts with the key
+                if (! playing) { beat = 0; done = -slack; }       // free-running: the pattern starts with the key
                 else
                 {
                     // A key that lands just after a grid line still plays that step.

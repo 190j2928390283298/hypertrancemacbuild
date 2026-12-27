@@ -363,7 +363,7 @@ CorePage::CorePage (Ui& u) : Ticking (u), sphere (u), ui (u)
         addAndMakeVisible (b);
     }
     make<Action> ("All presets", "Your own presets, and saving, renaming and deleting.", [this] { ui.openBrowser (Kind::Core, {}); })->setBounds (12, 623, 92, 24);
-    make<Action> ("Randomise", "New Engine Core settings. The rest of the sound stays as it is.", [this] { ui.proc.randomise (Kind::Core); })->setBounds (107, 623, 92, 24);
+    make<Action> ("Randomize", "New Engine Core settings. The rest of the sound stays as it is.", [this] { ui.proc.randomise (Kind::Core); })->setBounds (107, 623, 92, 24);
     make<Action> ("Reset", "Back to the starting settings.", [this] { ui.proc.initialise (Kind::Core); })->setBounds (202, 623, 92, 24);
 }
 juce::Rectangle<int> CorePage::plate (int c) { return { c % 2 ? 826 : 316, c < 2 ? 25 : 526, 98, 64 }; }

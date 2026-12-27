@@ -252,9 +252,10 @@ struct Reverb : FxUnit
     Reverb() : FxUnit (fxReverb) {}
     std::array<DelayLine, 8> fdn, diffuse;
     float fdnLp[8] = {}, revHp[2] = {}, revPhase = 0, sr = 44100;
+    Biquad eq[3]; float gain[3] = {};                      // of what the reverb adds, never of the dry sound
     void prepare (float r) override { sr = r; for (auto& d : fdn) d.prepare ((int) (0.16f * sr)); for (auto& d : diffuse) d.prepare ((int) (0.02f * sr)); reset(); }
-    void reset() override { for (auto& d : fdn) d.clear(); for (auto& d : diffuse) d.clear(); for (auto& v : fdnLp) v = 0; revHp[0] = revHp[1] = 0; }
-    enum { size, decay, damping, mix_ };
+    void reset() override { for (auto& d : fdn) d.clear(); for (auto& d : diffuse) d.clear(); for (auto& v : fdnLp) v = 0; revHp[0] = revHp[1] = 0; for (auto& b : eq) b.reset(); }
+    enum { size, decay, damping, mix_, low, mid, high };
     void process (float* l, float* r, int n, const float* q, double, int) override
     {
         static constexpr float lineMs[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.0f, 59.9f, 67.7f, 73.1f };
@@ -262,6 +263,14 @@ struct Reverb : FxUnit
         const float scale = (0.35f + 1.45f * q[size]) * 0.001f * sr;
         const float damp = onePole (18000.0f * std::pow (0.07f, q[damping]), sr), hp = onePole (140, sr);
         const float mix = q[mix_], dry = juce::jmin (1.0f, 2 - 2 * mix), wet = juce::jmin (1.0f, 2 * mix) * 0.9f;
+
+        // Low below about 250 Hz, Mid around 1 kHz, High above about 4 kHz. A band at 0 dB is left out altogether
+        for (int b = 0; b < 3; ++b)
+            if (const float g = q[low + b]; ! juce::exactlyEqual (g, gain[b]))
+            {
+                if (juce::exactlyEqual (gain[b], 0.0f)) eq[b].reset();
+                gain[b] = g; if (b == 1) eq[1].peak (1000, 0.55f, g, sr); else eq[b].shelf (b == 0 ? 250.0f : 4000.0f, g, sr, b == 2);
+            }
 
         revPhase += 0.37f * (float) n / sr; revPhase -= std::floor (revPhase);
         float len[8], g[8];
@@ -295,8 +304,65 @@ struct Reverb : FxUnit
             }
             sum *= 0.25f;
             for (int k = 0; k < 8; ++k) fdn[(size_t) k].push (in[k & 1] + o[k] - sum);
-            l[i] = l[i] * dry + wet * (o[0] - o[2] + o[4] - o[6] + 0.4f * (o[1] - o[5]));
-            r[i] = r[i] * dry + wet * (o[1] - o[3] + o[5] - o[7] + 0.4f * (o[2] - o[6]));
+            float a = o[0] - o[2] + o[4] - o[6] + 0.4f * (o[1] - o[5]), b = o[1] - o[3] + o[5] - o[7] + 0.4f * (o[2] - o[6]);
+            for (int k = 0; k < 3; ++k) if (! juce::exactlyEqual (gain[k], 0.0f)) { a = eq[k].process (0, a); b = eq[k].process (1, b); }
+            l[i] = l[i] * dry + wet * a;
+            r[i] = r[i] * dry + wet * b;
+        }
+    }
+};
+
+// Three bands that are squeezed on their own, from above and from below. The crossovers are fourth-order Linkwitz-Riley with
+// the low band passed through the upper split as well, so that the bands add up to a flat response, and Mix blends with that
+// sum rather than with the untouched input: neither can cancel anything.
+struct Bands
+{
+    using Split = juce::dsp::LinkwitzRileyFilter<float>;
+    static constexpr int kStep = 8;                            // gains are worked out every so many samples and run straight in between
+    Split lower, upper, align; float sr = 44100, at[2] = {}, power[3] = {}, gain[3] = { 1, 1, 1 }, change[3] = {}, moved[3] = {}; int count = 0;
+    void prepare (float r)
+    {
+        sr = r; const juce::dsp::ProcessSpec spec { sr, 512, 2 }; for (auto* f : { &lower, &upper, &align }) f->prepare (spec);
+        align.setType (juce::dsp::LinkwitzRileyFilterType::allpass); at[0] = at[1] = 0; reset();
+    }
+    void reset() { for (auto* f : { &lower, &upper, &align }) f->reset(); for (int b = 0; b < 3; ++b) { power[b] = moved[b] = change[b] = 0; gain[b] = 1; } count = 0; }
+    enum { thresh, ratio, attack, release, makeup, mix, mode, depth, up, down, lowSplit, highSplit, amount, level = amount + 3, out = level + 3 };
+    struct Rule { float above, below, ratioDown, ratioUp, attack, release, trim; };        // dB, dB, ratios, times as a share of the knobs', dB
+    void process (float* l, float* r, int n, const float* q)
+    {
+        const bool ott = q[mode] > 1.5f; const float how = ott ? q[depth] : 1.0f, deeper = q[thresh];
+        // OTT: thresholds close together, nearly no room above and strong lift below, faster towards the top
+        const Rule rules[3] = { ott ? Rule { -33.8f, -40.8f, 66.7f, 4.17f, 6.0f, 2.35f, 10.3f }  : Rule { deeper, deeper - 12, q[ratio], juce::jmin (6.0f, q[ratio]), 2.0f, 1.6f, 0 },
+                                ott ? Rule { -30.2f, -41.8f, 66.7f, 4.17f, 2.8f, 2.35f, 6.5f }  : Rule { deeper, deeper - 12, q[ratio], juce::jmin (6.0f, q[ratio]), 1.0f, 1.0f, 0 },
+                                ott ? Rule { -35.5f, -40.8f, 100.0f, 4.17f, 1.7f, 1.1f, 10.3f }  : Rule { deeper, deeper - 12, q[ratio], juce::jmin (6.0f, q[ratio]), 0.6f, 0.7f, 0 } };
+        const float f0 = juce::jmin (q[lowSplit], sr * 0.4f), f1 = juce::jmin (q[highSplit], sr * 0.45f);
+        if (! juce::exactlyEqual (f0, at[0])) { at[0] = f0; lower.setCutoffFrequency (f0); }
+        if (! juce::exactlyEqual (f1, at[1])) { at[1] = f1; upper.setCutoffFrequency (f1); align.setCutoffFrequency (f1); }
+        float rise[3], fall[3]; for (int b = 0; b < 3; ++b) { rise[b] = 1 - std::exp (-1000.0f / (juce::jmax (0.1f, q[attack] * rules[b].attack * 0.5f) * sr)); fall[b] = 1 - std::exp (-1000.0f / (juce::jmax (1.0f, q[release] * rules[b].release * 0.5f) * sr)); }
+        const float master = juce::Decibels::decibelsToGain (q[out]), wet = q[mix];
+        for (int i = 0; i < n; ++i)
+        {
+            float low[2], midBand[2], high[2]; const float in[2] = { l[i], r[i] };
+            for (int c = 0; c < 2; ++c) { float rest = 0; lower.processSample (c, in[c], low[c], rest); low[c] = align.processSample (c, low[c]); upper.processSample (c, rest, midBand[c], high[c]); }
+            const float loud[3] = { juce::jmax (low[0] * low[0], low[1] * low[1]), juce::jmax (midBand[0] * midBand[0], midBand[1] * midBand[1]), juce::jmax (high[0] * high[0], high[1] * high[1]) };
+            for (int b = 0; b < 3; ++b) power[b] += (loud[b] > power[b] ? rise[b] : fall[b]) * (loud[b] - power[b]);
+            if (count-- <= 0)
+            {
+                count = kStep - 1;
+                for (int b = 0; b < 3; ++b)
+                {
+                    const auto& u = rules[b]; const float now = 10 * std::log10 (power[b] + 1.0e-12f), share = q[amount + b] * how; float dB = 0;
+                    if (now > u.above) dB -= (now - u.above) * (1 - 1 / u.ratioDown) * q[down];
+                    // What is nearly silent is not lifted: the room between the notes stays quiet
+                    if (now < u.below) dB += juce::jmin (30.0f, (u.below - now) * (1 - 1 / u.ratioUp)) * q[up] * juce::jlimit (0.0f, 1.0f, (now + 84) / 18);
+                    dB *= share; moved[b] = dB;
+                    const float next = juce::Decibels::decibelsToGain (dB + u.trim * how + q[level + b]); change[b] = (next - gain[b]) / (float) kStep;
+                }
+            }
+            for (int b = 0; b < 3; ++b) gain[b] += change[b];
+            const float a = low[0] * gain[0] + midBand[0] * gain[1] + high[0] * gain[2], z = low[1] * gain[0] + midBand[1] * gain[1] + high[1] * gain[2];
+            const float dryL = low[0] + midBand[0] + high[0], dryR = low[1] + midBand[1] + high[1];
+            l[i] = dryL + wet * (a * master - dryL); r[i] = dryR + wet * (z * master - dryR);
         }
     }
 };
@@ -304,12 +370,24 @@ struct Reverb : FxUnit
 struct Compressor : FxUnit
 {
     Compressor() : FxUnit (fxComp) {}
-    float env = 0, sr = 44100;
-    void prepare (float r) override { sr = r; reset(); }
-    void reset() override { env = 0; }
-    float gainReduction() const override { return env; }
+    float env = 0, sr = 44100, share = -1; Bands bands;       // share: how much of the output comes from the bands. Below 0: not decided yet
+    void prepare (float r) override { sr = r; bands.prepare (r); reset(); }
+    void reset() override { env = 0; share = -1; bands.reset(); }
+    float gainReduction() const override { return share > 0.5f ? juce::jmax (0.0f, -bands.moved[0], -bands.moved[1], -bands.moved[2]) : env; }
+    float bandGain (int b) const override { return share > 0.5f ? bands.moved[b] : 0; }
     enum { thresh, ratio, attack, release, makeup, mix };
     void process (float* l, float* r, int n, const float* q, double, int) override
+    {
+        const float want = q[Bands::mode] > 0.5f ? 1.0f : 0.0f; if (share < 0) share = want;
+        const float from = share; if (! juce::exactlyEqual (from, want)) share = want > from ? juce::jmin (1.0f, from + (float) n / (0.01f * sr)) : juce::jmax (0.0f, from - (float) n / (0.01f * sr));
+        if (from <= 0 && share <= 0) { single (l, r, n, q); return; }
+        if (from >= 1 && share >= 1) { bands.process (l, r, n, q); return; }
+        float a[kFxChunk], b[kFxChunk]; std::copy (l, l + n, a); std::copy (r, r + n, b);         // the mode has just been changed: from one into the other
+        if (from <= 0) bands.reset();
+        single (l, r, n, q); bands.process (a, b, n, q);
+        for (int i = 0; i < n; ++i) { const float w = from + (share - from) * (float) (i + 1) / (float) n; l[i] += w * (a[i] - l[i]); r[i] += w * (b[i] - r[i]); }
+    }
+    void single (float* l, float* r, int n, const float* q)
     {
         const float att = std::exp (-1.0f / (q[attack] * 0.001f * sr)), rel = std::exp (-1.0f / (q[release] * 0.001f * sr));
         const float slope = 1.0f - 1.0f / q[ratio], knee = 6.0f;
@@ -433,6 +511,8 @@ void FxChain::readControls (int u, const Patch& p, const float* m, float glide)
         if (c.centre > 0) { if (! juce::exactlyEqual (amount, 0.0f)) v = c.toReal (c.to01 (v) + amount); }
         else v = juce::jlimit (c.min, c.max, v + (c.max - c.min) * amount);
     };
+    const float* each = m + dFxControl + letter * kFxControls;
+    for (int i = 0; i < count; ++i) if (t.controls[(size_t) i].type == FxControl::Float && ! juce::exactlyEqual (each[i], 0.0f)) add (i, each[i]);
     if (id == fxFilter) s.value[(size_t) t.main] *= std::exp2 (8.0f * juce::jlimit (-1.5f, 1.5f, main));
     else add (t.main, main);
     add (t.mix, mix);
@@ -504,6 +584,7 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
                 r[i] = dr[i] + w * (r[i] - dr[i]);
             }
         reduction[(size_t) u].store (s.unit->gainReduction(), std::memory_order_relaxed);
+        for (int b = 0; b < 3; ++b) bands[(size_t) u][(size_t) b].store (s.unit->bandGain (b), std::memory_order_relaxed);
         if (a <= 0) { s.unit->reset(); s.feed = -1; }
     }
     if (gainStart < 1 || swapGain < 1)

@@ -44,7 +44,7 @@ void Wheel::paint (juce::Graphics& g)
 // ----------------------------------------------------------- Bend readout
 BendReadout::BendReadout (Ui& u, Wheel& w) : Ticking (u), ui (u), wheel (w)
 {
-    setTooltip ("How far the wheel is bending the pitch, in semitones. 0.50 is half a semitone, or 50 cents. Set the furthest it can go, up and down apart, in Options under MIDI.");
+    setTitle ("Pitch bend range"); setMouseClickGrabsKeyboardFocus (false);
     wheel.moved = [this] { tick(); };
 }
 float BendReadout::semitones() const { const float b = wheel.bend(); return b * ui.proc.bendRange (b >= 0); }
@@ -53,22 +53,80 @@ juce::String BendReadout::text (float st)
     const int cents = juce::roundToInt (st * 100);
     return (cents > 0 ? "+" : cents < 0 ? "-" : "") + juce::String (std::abs (cents) / 100) + "." + juce::String (std::abs (cents) % 100).paddedLeft ('0', 2);
 }
+int BendReadout::range (bool isUp) const { return juce::roundToInt (ui.proc.bendRange (isUp)); }
+void BendReadout::setRange (bool isUp, int st)
+{
+    st = juce::jlimit (0, kMost, st); if (st == range (isUp)) return;
+    auto put = [this] (const char* id, int v) { auto& p = *ui.proc.apvts.getParameter (id); p.setValueNotifyingHost (p.convertTo0to1 ((float) v)); };
+    if (isUp && ui.proc.value ("bend_down") < -0.5f) put ("bend_down", range (false));       // until now it went by the range up. It keeps the width it had
+    put (isUp ? "bend" : "bend_down", st); tick();
+}
+juce::Rectangle<int> BendReadout::area (Part p) const { return p == up ? juce::Rectangle<int> (0, 0, getWidth(), 19) : p == down ? juce::Rectangle<int> (0, getHeight() - 19, getWidth(), 19) : p == reading ? getLocalBounds().reduced (0, 19) : juce::Rectangle<int>(); }
+BendReadout::Part BendReadout::partAt (juce::Point<int> p) const { for (auto k : { up, down }) if (area (k).contains (p)) return k; return none; }
+juce::String BendReadout::getTooltip()
+{
+    const auto k = held != none ? held : over; if (k == up || k == down) return juce::String ("How far the wheel raises the pitch: ").replace ("raises", k == up ? "raises" : "lowers") + juce::String (range (k == up)) + " semitones. Drag up or down to change it, or click for a list. The two ranges are independent.";
+    return "How far the wheel is bending the pitch, in semitones. 0.50 is half a semitone, or 50 cents. Above and below are the furthest it can go.";
+}
+void BendReadout::mouseMove (const juce::MouseEvent& e)
+{
+    const auto now = partAt (e.getPosition()); if (now == over) return;
+    over = now; setMouseCursor (now == none ? juce::MouseCursor::NormalCursor : juce::MouseCursor::UpDownResizeCursor); repaint();
+}
+void BendReadout::mouseDown (const juce::MouseEvent& e)
+{
+    const auto k = partAt (e.getPosition()); if (k == none) return;
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu m; m.addSectionHeader ("Pitch bend range"); const auto safe = juce::Component::SafePointer<BendReadout> (this);
+        for (int st : { 1, 2, 5, 7, 12 }) m.addItem ("Both ways " + juce::String (st), true, range (true) == st && range (false) == st, [safe, st] { if (safe != nullptr) { safe->ui.proc.beginEdit(); safe->setRange (true, st); safe->setRange (false, st); } });
+        ContextMenu::rightClick (*this, e, m, 0, e.getPosition()); return;
+    }
+    held = k; grabbed = range (k == up); turned = false; repaint();
+}
+void BendReadout::mouseDrag (const juce::MouseEvent& e)
+{
+    if (held == none) return;
+    const int st = juce::jlimit (0, kMost, grabbed + juce::roundToInt ((float) -e.getDistanceFromDragStartY() / 9.0f)); if (st == range (held == up)) return;      // up is always more
+    if (! std::exchange (turned, true)) ui.proc.beginEdit();
+    setRange (held == up, st);
+}
+void BendReadout::mouseUp (const juce::MouseEvent& e)
+{
+    const auto k = std::exchange (held, none); repaint();
+    if (k != none && ! turned && e.getDistanceFromDragStart() < 4) choose (k == up);
+}
+void BendReadout::choose (bool isUp)
+{
+    juce::PopupMenu m; m.addSectionHeader (isUp ? "Bend up by" : "Bend down by"); const auto safe = juce::Component::SafePointer<BendReadout> (this);
+    for (int st = kMost; st >= 0; --st) m.addItem (juce::String (st) + (st == 1 ? " semitone" : " semitones"), true, st == range (isUp), [safe, isUp, st] { if (safe != nullptr && st != safe->range (isUp)) { safe->ui.proc.beginEdit(); safe->setRange (isUp, st); } });
+    m.setLookAndFeel (&getLookAndFeel()); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (area (isUp ? up : down))));
+}
+void BendReadout::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const auto k = partAt (e.getPosition()); if (k == none || held != none || ui.proc.prefs->wheel.load() == 0 || std::abs (w.deltaY) < 1.0e-4f) return;
+    const int st = range (k == up) + ((w.isReversed ? -w.deltaY : w.deltaY) > 0 ? 1 : -1); if (st < 0 || st > kMost) return;
+    if (wheelAge <= 0) ui.proc.beginEdit();                                                         // a turn of the wheel is one step to undo
+    wheelAge = 20; setRange (k == up, st);
+}
 void BendReadout::tick()
 {
-    wheel.follow();
-    const float now = semitones(); const int range = (int) ui.proc.bendRange (wheel.bend() >= 0);
-    if (range != shownRange || std::abs (now - shown) > 0.0005f) { shown = now; shownRange = range; repaint(); }
+    wheel.follow(); if (wheelAge > 0) --wheelAge;
+    const float now = semitones(); const int u = range (true), d = range (false);
+    if (u != shownUp || d != shownDown || std::abs (now - shown) > 0.0005f) { shown = now; shownUp = u; shownDown = d; repaint(); }
 }
 void BendReadout::paint (juce::Graphics& g)
 {
     const float w = (float) getWidth(), h = (float) getHeight(); const int cents = juce::roundToInt (shown * 100);
-    auto line = [&] (const juce::String& s, float y, juce::Colour c, bool bold = false) { drawText (g, s, { 0, y, w, 12 }, 10, c, juce::Justification::centred, bold); };
-    const auto sign = [&] (bool up, float y) { arrow (g, { std::floor (w * 0.5f), y }, up ? 0 : 2, (up ? cents > 0 : cents < 0) ? hot : unlit); };
-    sign (true, 8);
-    line (text (shown), 19, cents == 0 ? read : hot, true);
-    line ("semi", 31, faint);
-    sign (false, h - 23);
-    line (cents == 0 ? "Centre" : "Max " + juce::String (shownRange), h - 15, cents == 0 ? ice : faint);
+    for (auto k : { up, down })
+    {
+        const auto r = area (k).toFloat(); const bool lit = k == up ? cents > 0 : cents < 0, near_ = k == (held != none ? held : over);
+        g.setColour ((near_ ? volt : cobalt).withAlpha (near_ ? 0.75f : 0.45f)); g.fillRect (r.reduced (2, 1)); if (near_) { g.setColour (ice); g.drawRect (r.reduced (2, 1), 1.0f); }
+        arrow (g, { 11, r.getCentreY() }, k == up ? 0 : 2, lit ? hot : near_ ? juce::Colours::white : ice);
+        drawText (g, (k == up ? "+" : "-") + juce::String (k == up ? shownUp : shownDown), r.withTrimmedLeft (18).withTrimmedRight (4), 10, lit ? hot : juce::Colours::white, juce::Justification::centredRight, true);
+    }
+    drawText (g, text (shown), { 0, h * 0.5f - 13, w, 13 }, 10, cents == 0 ? read : hot, juce::Justification::centred, true);
+    drawText (g, "semi", { 0, h * 0.5f, w, 12 }, 10, faint, juce::Justification::centred);
     glass (g, { 0, 0, w, h });
 }
 
@@ -148,7 +206,7 @@ Header::Header (Ui& u, std::function<void (int)> showTab, std::function<void()> 
       preset ("", "Browse patches.", [this] { ui.openBrowser (Kind::Patch, {}); }),
       save ("Save", "Save this patch under a new name.", [this] { ui.openBrowser (Kind::Patch, {}); }),
       undo ("Undo", "Undo the last change.", [this] { ui.proc.undo(); }), redo ("Redo", "Redo.", [this] { ui.proc.redo(); }),
-      random ("Randomise", "Create a new random patch. The sequence stays, and Undo brings the old sound back.", [this] { ui.replacing ([this] { ui.proc.randomise (Kind::Patch); }); }),
+      random ("Randomize", "Create a new random patch. The sequence stays, and Undo brings the old sound back.", [this] { ui.replacing ([this] { ui.proc.randomise (Kind::Patch); }); }),
       init ("Init", "Start from a plain patch. A sequence of your own stays; one that belongs to the present sound goes with it.", [this] { ui.replacing ([this] { ui.proc.initialise (Kind::Patch); }); }),
       options ("Options", "Opens the settings window. Click again to close it.", std::move (showOptions)), analyser (u)
 {
@@ -200,6 +258,26 @@ void Header::paint (juce::Graphics& g)
 }
 
 // ----------------------------------------------------------------- Footer
+MacroTag::MacroTag (Ui& u, int s) : Ticking (u), ui (u), source (s)
+{
+    setMouseCursor (juce::MouseCursor::DraggingHandCursor); setMouseClickGrabsKeyboardFocus (false); setTitle (choices::sources()[s] + " targets");
+    setTooltip ("Drag this onto a knob, and " + choices::sources()[s] + " will move it. One macro can move many knobs. To reach a knob on another page, wait over that page's button on the way.");
+}
+void MacroTag::tick()
+{
+    const float wanted = (ui.sources >> source & 1u) ? 1.0f : isMouseOver() ? 0.6f : 0.0f; if (std::abs (wanted - link) > 0.01f) { link += (wanted - link) * 0.45f; if (std::abs (wanted - link) < 0.02f) link = wanted; repaint(); }
+    if (ui.frame % 5 == 0) if (const auto t = describeModulation (ui.proc, source); t != targets) { targets = t; repaint(); }
+}
+void MacroTag::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat(); const auto own = sourceColour (source); const bool used = targets.isNotEmpty(), over = isMouseOver() || isMouseButtonDown();
+    g.setColour (used ? own : steel); g.fillRect (1.0f, 1.0f, 3.0f, 10.0f);
+    const auto box = r.withTrimmedLeft (7); auto text = used ? targets : juce::String ("not used"); const auto list = juce::StringArray::fromTokens (targets, ",", {});
+    if (used && list.size() > 1) { const auto more = " +" + juce::String (list.size() - 1); auto first = list[0].trim(); while (first.length() > 3 && textWidth (first + more, 10, true) > box.getWidth()) first = first.dropLastCharacters (1).trimEnd(); text = first + more; }
+    drawText (g, text, box, 10, used ? own.interpolatedWith (juce::Colours::white, over ? 0.8f : 0.35f) : juce::Colour (over ? 0xffc4cede : 0xff66728a), juce::Justification::centredLeft, used);
+    if (link > 0.01f) { g.setColour (own.withAlpha (link)); g.drawRect (r, 1.0f); }
+}
+
 Footer::Footer (Ui& u) : Ticking (u), ui (u), pitch (u.proc, true), mod (u.proc, false), bend (u, pitch),
       typing ("Off", "Plays notes from the computer keyboard: A to ; are the white keys, W to P the black ones. Leave it off to keep your DAW's shortcuts and its own virtual keyboard working while this window is in front.", [this] { ui.playFromKeyboard (! ui.keysOn); }),
       keys (u.proc.keyboard, juce::MidiKeyboardComponent::horizontalKeyboard)
@@ -210,8 +288,8 @@ Footer::Footer (Ui& u) : Ticking (u), ui (u), pitch (u.proc, true), mod (u.proc,
     for (int i = 1; i <= 4; ++i)
     {
         auto* k = macros.add (new Knob (u, "macro" + juce::String (i), "Macro " + juce::String (i)));
-        k->setTooltip ("Moves everything the router assigns to this macro. The line below lists its targets.");
-        addAndMakeVisible (k);
+        k->setTooltip ("Moves everything the router assigns to this macro. Drag its name, or the line below that lists its targets, onto a knob to add that knob."); k->labelSource = 11 + i;
+        addAndMakeVisible (k); addAndMakeVisible (tags.add (new MacroTag (u, 11 + i)));
     }
     using K = juce::MidiKeyboardComponent;
     keys.setAvailableRange (24, 96); keys.setBlackNoteLengthProportion (0.62f); keys.setOctaveForMiddleC (4); keys.setScrollButtonsVisible (false);
@@ -223,7 +301,7 @@ void Footer::resized()
     backdrop.invalidate();
     pitch.setBounds (12, 10, 24, 68); bend.setBounds (38, 10, 47, 68); mod.setBounds (88, 10, 24, 68);
     typing.setBounds (467, 36, 46, 21);
-    for (int i = 0; i < 4; ++i) macros[i]->setBounds (126 + i * 84, 7, 80, 60);
+    for (int i = 0; i < 4; ++i) { macros[i]->setBounds (126 + i * 84, 7, 80, 60); tags[i]->setBounds (126 + i * 84, 69, 77, 12); }
     keys.setBounds (526, 9, 700, 70);
     keys.setKeyWidth (700.0f / 43.0f);
 }
@@ -233,20 +311,16 @@ void Footer::tick()
     {
         shownTyping = now; typing.setButtonText (now ? "On" : "Off"); typing.setToggleState (now > 0, juce::dontSendNotification); repaint (461, 5, 58, 78);
     }
-    if (ui.frame % 8) return;
-    for (int i = 0; i < 4; ++i) if (const auto t = describeModulation (ui.proc, 12 + i); t != targets[i]) { targets[i] = t; repaint(); }
 }
 void Footer::paint (juce::Graphics& g)
 {
     backdrop.draw (g, *this, [this] (juce::Graphics& b) { skin().footer (b, getLocalBounds().toFloat()); });
-    for (int i = 0; i < 4; ++i)
-        drawText (g, targets[i].isEmpty() ? juce::String ("not assigned") : targets[i], { 128 + (float) i * 84, 69, 73, 12 }, 10, targets[i].isEmpty() ? mute : violet);
     drawText (g, "Type to", { 461, 10, 58, 12 }, 10, wellLabel); drawText (g, "play", { 461, 21, 58, 12 }, 10, wellLabel);
     if (ui.keysOn) drawText (g, ui.keysLive ? "A to ;" : "Click me", { 461, 63, 58, 12 }, 10, ui.keysLive ? wellValue : wellLabel);
 }
 
 // ----------------------------------------------------------------- Editor
-Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscPage (ui), corePage (ui), fxPage (ui), seqPage (ui), matrixPage (ui)
+Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscPage (ui), deck (ui), corePage (ui), fxPage (ui), seqPage (ui), matrixPage (ui)
 {
     if (! proc.settings().needsToBeSaved()) { proc.settings().reload(); proc.prefs->reload(); }      // another program may have saved since
     setLookAndFeel (&look);
@@ -281,6 +355,7 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
     content.addAndMakeVisible (*header); header->setBounds (0, 0, kWidth, kHeader);
     content.addAndMakeVisible (*footer); footer->setBounds (0, kHeight - kFooter, kWidth, kFooter);
     for (juce::Component* c : { (juce::Component*) &oscPage, (juce::Component*) &corePage, (juce::Component*) &fxPage, (juce::Component*) &seqPage, (juce::Component*) &matrixPage }) { content.addChildComponent (c); c->setBounds (0, kHeader, kWidth, kPage); theme::Halo::attach (*c); }
+    content.addChildComponent (deck); deck.setBounds (0, kHeader + ModDeck::kTop, kWidth, ModDeck::kTall); theme::Halo::attach (deck); deck.setMouseClickGrabsKeyboardFocus (false);
     theme::Halo::attach (*header); theme::Halo::attach (*footer);
     content.addChildComponent (patcher); patcher.setBounds (content.getLocalBounds());
     const int start = proc.prefs->startTab.load(); showTab (start == 5 ? juce::jlimit (0, 4, proc.settings().getIntValue ("lastTab", 0)) : juce::jlimit (0, 4, start));
@@ -330,7 +405,7 @@ void Editor::showTab (int t)
 {
     juce::Component* pages[] = { &oscPage, &fxPage, &seqPage, &matrixPage, &corePage };
     if (! pages[t]->isVisible()) motion::rest (*pages[t]);
-    oscPage.setVisible (t == 0); fxPage.setVisible (t == 1); seqPage.setVisible (t == 2); matrixPage.setVisible (t == 3); corePage.setVisible (t == 4);
+    oscPage.setVisible (t == 0); fxPage.setVisible (t == 1); seqPage.setVisible (t == 2); matrixPage.setVisible (t == 3); corePage.setVisible (t == 4); deck.setVisible (t == tabOsc || t == tabFx);
     header->setTab (t); tab = t;
 }
 void Editor::closeOverlay()

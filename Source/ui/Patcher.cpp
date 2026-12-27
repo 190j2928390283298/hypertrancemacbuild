@@ -33,7 +33,7 @@ void Patcher::release (const juce::MouseEvent& e)
     mark(); hand = e.getEventRelativeTo (this).position; look();
     if (auto* k = over.getComponent())
     {
-        int slot = 0; const int dest = k->targets().dests[0]; const auto name = choices::sources()[source], where = choices::dests()[dest]; const auto result = routing::connect (ui.proc, source, dest, slot);
+        int slot = 0; const int dest = k->targets().dests[0]; const auto name = choices::sources()[source], where = ui.proc.destName (dest); const auto result = routing::connect (ui.proc, source, dest, slot);
         done.ok = result == routing::Result::ok; done.t = 0; done.ring = ringOf (*k); done.colour = sourceColour (source);
         done.text = done.ok ? name + " > " + where : result == routing::Result::duplicate ? name + " already moves " + where : juce::String ("All 16 routes are in use");
         const float w = textWidth (done.text, 10, true) + 12; done.tag = juce::Rectangle<float> (w, 15).withCentre ({ done.ring.getCentreX(), done.ring.getY() - 13 }).constrainedWithin (getLocalBounds().toFloat().reduced (3));
@@ -74,7 +74,7 @@ void Patcher::look()
     const auto name = choices::sources()[source]; allowed = false;
     if (wanted != nullptr)
     {
-        const auto where = choices::dests()[wanted->targets().dests[0]];
+        const auto where = ui.proc.destName (wanted->targets().dests[0]);
         if (routing::find (ui.proc, source, wanted->targets().dests[0]) >= 0) words = "Already moves " + where;
         else if (routing::freeSlot (ui.proc) < 0) words = "All 16 routes are in use";
         else { words = name + " > " + where; allowed = true; }

@@ -43,15 +43,18 @@ struct Pattern
 
 int quantiseToScale (int note, int key, int scale);
 
+struct SongLoop { double from = 0, to = 0; };             // the part of the song the host repeats, in beats. Empty if it does not, or does not say
+
 class Sequencer
 {
 public:
     enum Mode { Off, Steps, Arp };
 
+    using Loop = SongLoop;
     void prepare (double sampleRate) { sr = sampleRate; reset(); }
     void reset();
     void process (const juce::MidiBuffer& in, juce::MidiBuffer& out, int numSamples,
-                  double bpm, double ppq, bool playing, const Patch&, const Pattern&);
+                  double bpm, double ppq, bool playing, const Patch&, const Pattern&, Loop loop = {});
 
     int currentStep() const { return uiStep.load (std::memory_order_relaxed); }
 
@@ -63,9 +66,12 @@ private:
     struct Event { double wait; int note; float vel; bool on; };
     struct Key { int note; float vel; bool down; };
 
-    double sr = 44100, beat = 0, origin = 0, sinceRestart = 1.0e9, sinceStep = 1.0e9; juce::int64 lastStep = -1;        // origin: song position where the pattern last began. sinceRestart, sinceStep: samples
+    // beat: where in the pattern this moment is. origin: song position where the pattern last began. sinceRestart, sinceStep: samples.
+    // done: steps up to here have had their turn. The next stretch goes on from there, so whatever the host's position does in
+    // its last decimals, each step gets exactly one turn. expected: the song position the next block should begin at.
+    double sr = 44100, beat = 0, origin = 0, done = -1.0e9, expected = 0, sinceRestart = 1.0e9, sinceStep = 1.0e9; juce::int64 lastStep = -1; bool running = false; double limit = 1.0e18, edge = 0.5;        // limit: where a repeat ends. The step there is the first one of the next round. edge: how many samples before the end of a stretch a step is left to the next one
     int mode = Off;
-    std::array<Event, 256> events {};
+    std::array<Event, 2048> events {};                     // room for every key of a full keyboard chord with all its repeats
     int numEvents = 0;
     std::array<Key, 64> keys {};
     int numKeys = 0, arpIndex = 0;

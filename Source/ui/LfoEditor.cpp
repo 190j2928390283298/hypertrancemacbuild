@@ -391,9 +391,12 @@ LfoEditor::LfoEditor (Ui& u, int first, std::function<void()> fn)
       done ("Done", "Close the editor.", [this] { close(); }),
       assign ("Assign to...", "Choose what this LFO moves. The amount starts at 25% and is set in the router or the Matrix.", [this]
       {
-          juce::PopupMenu m; const auto dests = choices::dests(); const bool room = routing::freeSlot (ui.proc) >= 0; const int src = lfo + 1; juce::PopupMenu part; juce::String head; auto flush = [&] { if (part.getNumItems() > 0) m.addSubMenu (head, part); part = {}; };
-          const std::map<int, const char*> heads { { 1, "Oscillators" }, { dCut1, "Filters" }, { dAmp, "Amp and LFOs" }, { dDist, "Every effect of a kind" }, { dFxMain, "One effects unit" }, { dCoreX, "Engine Core" }, { dLfo3, "LFO 3 and sampler" } };
-          for (int d = 1; d < dests.size(); ++d) { if (const auto h = heads.find (d); h != heads.end()) { flush(); head = h->second; } part.addItem (dests[d], room && routing::find (ui.proc, src, d) < 0, routing::find (ui.proc, src, d) >= 0, [this, src, d] { int slot = 0; routing::connect (ui.proc, src, d, slot); }); }
+          juce::PopupMenu m, part; const bool room = routing::freeSlot (ui.proc) >= 0; const int src = lfo + 1; juce::String head; auto flush = [&] { if (part.getNumItems() > 0) m.addSubMenu (head, part); part = {}; }; bool units = false;
+          forEachTarget (ui.proc, [&] (int d, const juce::String& name, const juce::String& group, int unit)
+          {
+              if (group != head) { flush(); head = group; if (unit >= 0 && ! std::exchange (units, true)) m.addSectionHeader ("Any control of an effect"); }
+              part.addItem (name, room && routing::find (ui.proc, src, d) < 0, routing::find (ui.proc, src, d) >= 0, [this, src, d] { int slot = 0; routing::connect (ui.proc, src, d, slot); });
+          });
           flush(); m.setLookAndFeel (&getLookAndFeel()); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&assign));
       }),
       save ("Save shape", "Keep this shape under this name, for any LFO and any project.", [this]

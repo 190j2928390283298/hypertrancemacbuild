@@ -148,7 +148,7 @@ void Field::paint (juce::Graphics& g)
 static float noteFrom (const juce::String& t) { const int n = samples::noteFromName (t); return n >= 0 ? (float) n : t.containsOnly (" 0123456789") && t.trim().isNotEmpty() ? (float) t.getIntValue() : std::numeric_limits<float>::quiet_NaN(); }
 
 SampleEditor::SampleEditor (Ui& u, std::function<void()> fn)
-    : Ticking (u), ui (u), close (std::move (fn)), mode (u, "smp_mode", juce::StringArray { "One-shot", "Hold loop", "Granular" }), menu (u), play (u), map (u), screen (u, true), pick (u),
+    : Ticking (u), ui (u), close (std::move (fn)), mode (u, "smp_mode", juce::StringArray { "One-shot", "Hold loop", "Granular" }), menu (u), play (u), track (u), map (u), screen (u, true), pick (u),
       done ("Done", "Close the sampler. Everything is already in place.", [this] { close(); }),
       presets ("Presets", "Load or save the samples together with every setting here.", [this] { if (ui.openBrowser) ui.openBrowser (Kind::Sampler, {}); }),
       add ("Add...", "Add samples to the ones that are here. You can also drop files on the map.", [this] { const auto now = ui.proc.sampleSet(); const int n = now != nullptr ? (int) now->zones.size() : 0; chooseSamples (ui, chooser, false, true, [safe = juce::Component::SafePointer<SampleEditor> (this), n] { if (safe != nullptr) safe->map.select (n); }); }),
@@ -183,7 +183,7 @@ SampleEditor::SampleEditor (Ui& u, std::function<void()> fn)
     field_ ("Lowest velocity", "The softest touch that plays this zone.", 1, 127, 1, whole, {}, [] (Zone& z, float v) { z.velLo = (int) v; z.velHi = juce::jmax (z.velHi, z.velLo); });
     field_ ("Highest velocity", "The hardest touch that plays this zone.", 1, 127, 1, whole, {}, [] (Zone& z, float v) { z.velHi = (int) v; z.velLo = juce::jmin (z.velLo, z.velHi); });
     field_ ("Gain", "Loudness of this zone.", -36, 18, 0.5f, [] (float v) { return juce::String (v, 1) + " dB"; }, {}, [] (Zone& z, float v) { z.gain = v; });
-    field_ ("Pan", "Where this zone sits between left and right.", -1, 1, 0.02f, [] (float v) { return std::abs (v) < 0.01f ? juce::String ("Centre") : juce::String (juce::roundToInt (std::abs (v) * 100)) + (v < 0 ? " L" : " R"); }, [] (const juce::String& t) { const float v = std::abs (t.retainCharacters ("0123456789.").getFloatValue()) / 100; return t.containsIgnoreCase ("L") || t.contains ("-") ? -v : v; }, [] (Zone& z, float v) { z.pan = v; });
+    field_ ("Pan", "Where this zone sits between left and right.", -1, 1, 0.02f, [] (float v) { return std::abs (v) < 0.01f ? juce::String ("Center") : juce::String (juce::roundToInt (std::abs (v) * 100)) + (v < 0 ? " L" : " R"); }, [] (const juce::String& t) { const float v = std::abs (t.retainCharacters ("0123456789.").getFloatValue()) / 100; return t.containsIgnoreCase ("L") || t.contains ("-") ? -v : v; }, [] (Zone& z, float v) { z.pan = v; });
     own.setTooltip ("On: the markers on the waveform belong to this zone alone. Off: all zones share the sampler's start, end and loop."); own.setMouseClickGrabsKeyboardFocus (false);
     own.onClick = [this] { const bool on = own.getToggleState(); map.edit ([&] (Zone& z) { if (on && ! z.own) { z.start = ui.proc.value ("smp_start"); z.end = ui.proc.value ("smp_end"); z.loopA = ui.proc.value ("smp_loop_from"); z.loopB = ui.proc.value ("smp_loop_to"); } z.own = on; }); };
     pick.setTooltip ("The zone that is shown."); pick.onChange = [this] { map.select (pick.getSelectedId() - 1); };
@@ -194,7 +194,7 @@ SampleEditor::SampleEditor (Ui& u, std::function<void()> fn)
     for (const auto& [id, n] : { std::pair ("reverse", "Reverse"), std::pair ("pingpong", "Back and forth"), std::pair ("sync", "Sync"), std::pair ("let_go", "Stop when the key is let go") }) { toggles[id] = std::make_unique<Toggle> (u, juce::String ("smp_") + id, n); addChildComponent (*toggles[id]); }
     screen.chosen = [this] { return map.selected(); }; map.changed = [this] { sync(); };
     play.what = [this] { const auto* z = zone(); return z != nullptr ? std::pair (juce::jlimit (z->lo, z->hi, z->root), juce::jlimit ((float) z->velLo / 127, (float) z->velHi / 127, 0.8f)) : std::pair (60, 0.8f); };
-    for (juce::Component* c : std::initializer_list<juce::Component*> { &mode, &menu, &play, &map, &screen, &pick, &done, &presets, &add, &replace, &copy, &remove, &spread, &own }) addAndMakeVisible (c);
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &mode, &menu, &play, &track, &map, &screen, &pick, &done, &presets, &add, &replace, &copy, &remove, &spread, &own }) addAndMakeVisible (c);
     for (const auto& [id, n] : { std::pair ("a", "A"), std::pair ("d", "D"), std::pair ("s", "S"), std::pair ("r", "R") }) addAndMakeVisible (faders.add (new Knob (u, juce::String ("smp_") + id, n, Knob::Fader)));
     addAndMakeVisible (envelope); addAndMakeVisible (envChoice);
     setWantsKeyboardFocus (true);
@@ -215,7 +215,7 @@ void SampleEditor::sync()
     own.setEnabled (on); own.setToggleState (on && z->own, juce::dontSendNotification); for (auto* b : { &replace, &copy, &remove }) b->setEnabled (on); spread.setEnabled (n > 1);
     replace.setButtonText (on && z->sample == nullptr ? "Locate..." : "Replace...");
     size_t bytes = 0; std::set<const SampleData*> seen; if (set != nullptr) for (const auto& q : set->zones) if (q.sample != nullptr && seen.insert (q.sample.get()).second) bytes += (size_t) q.sample->frames * (size_t) q.sample->channels * 2;
-    const int rule = ui.proc.prefs->embed.load(); summary = n == 0 ? juce::String() : juce::String (n) + (n == 1 ? " zone, " : " zones, ") + juce::String ((double) bytes / 1048576.0, 1) + " MB. " + (set->builtin.isNotEmpty() ? "Made by the synth, takes no space in the project." : rule == 2 || (rule == 0 && bytes > 40 * 1048576) ? "The project remembers where the files are." : "The project keeps a copy.");
+    const int rule = ui.proc.prefs->embed.load(); summary = n == 0 ? juce::String() : juce::String (n) + (n == 1 ? " zone, " : " zones, ") + juce::String ((double) bytes / 1048576.0, 1) + " MB. " + (set->builtin.isNotEmpty() ? "Made by the synth, takes no project space." : rule == 2 || (rule == 0 && bytes > 40 * 1048576) ? "The project remembers where the files are." : "The project keeps a copy.");
     repaint();
 }
 void SampleEditor::arrange()
@@ -246,7 +246,7 @@ bool SampleEditor::keyPressed (const juce::KeyPress& k)
 void SampleEditor::resized()
 {
     const auto r = getLocalBounds().reduced (60, 26); done.setBounds (r.getRight() - 94, r.getY() + 15, 78, 24); auto in = r.withTrimmedTop (58).reduced (12, 0).withTrimmedBottom (12);
-    auto top = in.removeFromTop (20); mode.setBounds (top.removeFromLeft (252)); top.removeFromLeft (10); menu.setBounds (top.removeFromLeft (230).reduced (0, 1)); top.removeFromLeft (10); play.setBounds (top.removeFromLeft (60)); top.removeFromLeft (4); presets.setBounds (top.removeFromLeft (74)); in.removeFromTop (8);
+    auto top = in.removeFromTop (20); mode.setBounds (top.removeFromLeft (252)); top.removeFromLeft (10); menu.setBounds (top.removeFromLeft (230).reduced (0, 1)); top.removeFromLeft (10); play.setBounds (top.removeFromLeft (60)); top.removeFromLeft (4); presets.setBounds (top.removeFromLeft (74)); top.removeFromLeft (8); track.setBounds (top.removeFromLeft (112)); in.removeFromTop (8);
     auto bottom = in.removeFromBottom (110); in.removeFromBottom (8); const int gap = 6, w1 = 7 * 53 + 8, w3 = 6 * 53 + 8; group[0] = bottom.removeFromLeft (w1).toFloat(); bottom.removeFromLeft (gap); group[1] = bottom.removeFromLeft (w1).toFloat(); bottom.removeFromLeft (gap); group[2] = bottom.removeFromLeft (w3).toFloat();
     auto side = in.removeFromRight (232); in.removeFromRight (10); inspector = side.toFloat(); auto s = side.reduced (8, 0); s.removeFromTop (22); pick.setBounds (s.removeFromTop (20)); s.removeFromTop (6);
     for (int i = 0; i < fields.size(); i += 2) { auto row = s.removeFromTop (32); fields[i]->setBounds (row.removeFromLeft (105)); row.removeFromLeft (6); fields[i + 1]->setBounds (row); s.removeFromTop (6); }
@@ -258,7 +258,7 @@ void SampleEditor::resized()
 void SampleEditor::paint (juce::Graphics& g)
 {
     skin().dialog (g, getLocalBounds().toFloat().reduced (60, 26), "Sampler");
-    drawText (g, summary, { (float) presets.getRight() + 14, (float) presets.getY(), (float) inspector.getRight() - (float) presets.getRight() - 14, 20 }, 10, label, juce::Justification::centredRight);
+    drawText (g, summary, { (float) track.getRight() + 14, (float) presets.getY(), (float) inspector.getRight() - (float) track.getRight() - 14, 20 }, 10, label, juce::Justification::centredRight);
     window (g, inspector, "Zone"); window (g, shaping, "Volume envelope of the sampler"); well (g, juce::Rectangle<float> (shaping.getX() + 446, shaping.getY() + 18, 176, 84));
     g.setColour (shownEnv == 1 ? wellValue : label); g.setFont (text (10)); g.drawFittedText (shownEnv != 1 ? "It rises and falls with envelope 1 of the main page. A one-shot plays through at full level." : shownMode == smpOnce ? "Shapes every one-shot. The release fades out the end of the sample." : "The release begins when you let go of the key.", juce::Rectangle<float> (shaping.getX() + 634, shaping.getY() + 43, shaping.getWidth() - 640, 34).toNearestInt(), juce::Justification::topLeft, 3); const char* names[] = { "Playback", shownMode == smpGrains ? "Grains" : shownMode == smpLoop ? "Loop" : "One-shot", "Unison of the sampler" };
     for (int i = 0; i < 3; ++i) { window (g, group[i], names[i]); well (g, group[i].withTrimmedTop (17).withHeight (66).reduced (3, 0)); }

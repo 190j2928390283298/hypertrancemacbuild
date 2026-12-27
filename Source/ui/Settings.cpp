@@ -173,12 +173,12 @@ void SettingsPanel::build (int p)
             toggle ("Help on controls", "A short explanation appears when the mouse rests on something.", "tooltips", 1);
             choice ("Help appears", "How long to wait before showing it.", "tooltipDelay", { "Quickly", "Normally", "After a while" }, { 0, 1, 2 }, 1);
             choice ("Values on knobs", "When a knob shows its value in place of its name.", "readouts", { "Under the mouse", "Always", "Only while turning", "Never" }, { 0, 1, 2, 3 }, 0);
-            choice ("Modulation on knobs", "Strong: a coloured range, a moving light and a tag with the source's name. Discreet: a thin range and the moving mark only.", "modView", { "Strong", "Discreet" }, { 0, 1 }, 0);
+            choice ("Modulation on knobs", "Strong: a colored range, a moving light and a tag with the source's name. Discreet: a thin range and the moving mark only.", "modView", { "Strong", "Discreet" }, { 0, 1 }, 0);
             choice ("Double-click a knob", "Everything a knob can do is also in its right-click menu.", "doubleClick", { "Resets it", "Types a value", "Does nothing" }, { 0, 1, 2 }, 0);
             choice ("Mouse wheel on knobs", "Turn this off if you scroll past the plugin and change things by accident.", "wheel", { "Off", "Normal", "Fine" }, { 0, 1, 2 }, 1);
             choice ("Dragging a knob", "How far the mouse travels for the full range. Hold Shift for fine control at any setting.", "dragSpeed", { "Slow and exact", "Normal", "Fast" }, { 0, 1, 2 }, 1);
             head ("Sounds", here);
-            toggle ("Ask before replacing changes", "Asks first when you load, step to, randomise or reset a sound while the present one has changes you have not saved. Undo works either way.", "confirmLoad", 0);
+            toggle ("Ask before replacing changes", "Asks first when you load, step to, randomize or reset a sound while the present one has changes you have not saved. Undo works either way.", "confirmLoad", 0);
             choice ("When the host stops", "What happens to notes and effects when playback stops.", "transportStop", { "Notes ring on", "Release all notes", "Silence everything" }, { 0, 1, 2 }, 0);
             actions ("Starting sound", juce::String ("What Init and every new instance begin with. ") + (Processor::defaultPatchFile().existsAsFile() ? "You have set your own." : "At the moment it is the plain factory sound."),
                      { { "Use this sound", [this] { const auto r = ui.proc.saveDefaultPatch(); show (current); say (r.wasOk() ? "Init and new instances now start from this sound." : r.getErrorMessage()); } }, { "Factory", [this] { Processor::defaultPatchFile().deleteFile(); show (current); say ("Init and new instances start from the plain sound again."); } } });
@@ -201,7 +201,7 @@ void SettingsPanel::build (int p)
             head ("Pitch and noise", patch);
             param ("Oscillator 1 follows the keys", "At 100% it plays the notes. At 0% every key plays middle C, for drones and effects.", "o1_track");
             param ("Oscillator 2 follows the keys", "Set it apart from oscillator 1 for sync and FM sounds that change across the keyboard.", "o2_track");
-            param ("Noise colour", "From dull rumble to white. The same control as on the Oscillators tab.", "noise_colour");
+            param ("Noise color", "From dull rumble to white. The same control as on the Oscillators tab.", "noise_colour");
             param ("Noise width", "At 0% both speakers get the same noise. At 100% each gets its own.", "noise_width");
             param ("Pitch drift", "Slow random movement of each voice. The Drift knob in the mixer.", "analog");
             head ("Tuning", project);
@@ -229,15 +229,15 @@ void SettingsPanel::build (int p)
             param ("Polyphony", "Most notes at once in this sound. The Voices knob.", "polyphony");
             param ("When voices run out", "Which note gives way to a new one. Keep all ignores new notes instead.", "voice_steal");
             param ("Repeated notes", "Whether playing a note that is still ringing takes over its voice or adds another.", "voice_alloc");
-            param ("Notes taking over a voice", "Carry on keeps the wave running, as an analogue synth does. Start fresh cuts the old note and begins at the same point every time, so every kick has the same attack.", "voice_fresh");
+            param ("Notes taking over a voice", "Carry on keeps the wave running, as an analog synth does. Start fresh cuts the old note and begins at the same point every time, so every kick has the same attack.", "voice_fresh");
             param ("Mono and Legato play", "Which of the held keys sounds in Mono and Legato.", "mono_priority");
             head ("Glide", patch);
             param ("Glide time", "Time to slide between notes. 0 switches it off. The Glide knob.", "glide");
             param ("Glide between", "Every note, or only notes that overlap.", "glide_mode");
             param ("Glide speed", "The same time for every interval, or longer slides for wider ones.", "glide_type");
             head ("Unison", patch);
-            param ("Spacing", "How the stacked voices are spread in pitch. Tight centre keeps a clear note inside a wide stack.", "uni_curve");
-            param ("Stereo placement", "Alternate puts neighbours on opposite sides. Fan runs from left to right by pitch.", "uni_stereo");
+            param ("Spacing", "How the stacked voices are spread in pitch. Tight center keeps a clear note inside a wide stack.", "uni_curve");
+            param ("Stereo placement", "Alternate puts neighbors on opposite sides. Fan runs from left to right by pitch.", "uni_stereo");
             head ("Limits", here);
             number ("Most notes at once", "A ceiling for every sound, however high its own polyphony is.", "voiceLimit", { 1, 32, 1 }, 32);
             number ("Most unison voices", "A ceiling for each oscillator. Lower it on a slow computer: sounds keep their settings and get thinner.", "unisonLimit", { 1, 16, 1 }, 16);

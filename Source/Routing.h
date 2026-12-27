@@ -30,5 +30,5 @@ void togglePolarity (Processor&, int slot);
 
 juce::String percent (float amount);                      // "+25%"
 juce::String range (int dst, float amount);               // "+3.0 st", "+2.0 oct", or empty
-juce::String describe (const Route&);                     // "LFO 1 > Cutoff 1  +25% (+2.0 oct)"
+juce::String describe (const Processor&, const Route&);                   // "LFO 1 > Cutoff 1  +25% (+2.0 oct)"
 } // namespace ht::routing

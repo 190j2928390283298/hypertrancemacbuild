@@ -335,13 +335,72 @@ namespace
         for (int i = 0; i < n; ++i) { const float v = (float) (f (i / kRate, r.nextDouble() * 2 - 1) * juce::jmin (1.0, i / 6.0, (n - i) / 300.0)); b.setSample (0, i, v); b.setSample (1, i, v); }
         level (b, 0.9f); return b;
     }
+    // The digital house piano of the late eighties. Each partial has a level at the strike, after 0.4 s and after 1.6 s, and falls
+    // in a straight line between them. Strong are the first, second, third, sixth and ninth, and then a glassy group from the
+    // 17th to the 26th: that group is what makes chords cut through a mix.
+    juce::AudioBuffer<float> housePiano (double hz, double seconds, int seed)
+    {
+        static constexpr int kParts = 36; static constexpr float level_[3][kParts] = {
+            { 0, -5, -6.5f, -13, -22, -11, -21, -21, -10.5f, -26, -18, -14, -15, -20, -18, -17, -13, -15.5f, -19, -13, -19, -15, -19.5f, -19, -20, -15.5f, -19.5f, -20.5f, -22, -24, -19, -26, -23, -25, -23, -30 },
+            { -0.5f, -6.5f, -11, -14.5f, -31, -17, -26, -35, -18.5f, -40, -38, -23, -26, -40, -33, -38, -29, -24, -36, -21, -26, -27, -31, -31, -27, -26, -34, -32, -37, -35, -32, -44, -42, -40, -42, -55 },
+            { -5, -13, -21, -23, -35, -30, -33, -40, -29, -37, -38, -33, -37, -38, -39, -40, -44, -41, -46, -42, -46, -50, -53, -53, -52, -55, -56, -57, -60, -62, -62, -66, -66, -68, -70, -75 } };
+        auto b = blank (seconds); juce::Random r (seed); const int n = b.getNumSamples(); const double stiff = 1.0e-4 * std::pow (hz / 165.0, 1.1), quick = std::pow (hz / 220.0, 0.35);        // shorter toward the top
+        for (int h = 1; h <= kParts; ++h)
+        {
+            const double f = hz * h * std::sqrt (1 + stiff * h * h); if (f > 15500) break;
+            const double own = (r.nextDouble() - 0.5) * (h < 4 ? 1.0 : 5.0), dark = f > 6000 ? -9 * std::log2 (f / 6000) : 0;           // no two strings alike
+            const double a0 = level_[0][h - 1] + own + dark + 3.5 * juce::jlimit (0.0, 1.0, std::log2 (f / 1500)), a1 = level_[1][h - 1] + own * 1.2 + dark * 1.2, a2 = level_[2][h - 1] + own + dark, k1 = (a1 - a0) / 0.36 * quick, k2 = (a2 - a1) / 1.2 * quick;
+            const double turn = kTau * f / kRate, c = std::cos (turn), s_ = std::sin (turn), beat = kTau * (0.25 + 0.5 * r.nextDouble()) / kRate;
+            const double p0 = r.nextDouble() * kTau, apart = h < 4 ? 0.12 : 0.9 * (r.nextDouble() + 0.4) * (r.nextBool() ? 1 : -1); double re = std::cos (p0), im = std::sin (p0); const double cr = std::cos (apart), sr = std::sin (apart);
+            for (int i = 0; i < n; i += 64)
+            {
+                const double t = i / kRate, u = (i + 64) / kRate; auto dB = [&] (double x) { return x < 0.36 ? a0 + k1 * x : a0 + k1 * 0.36 + k2 * (x - 0.36); };
+                double g = std::pow (10.0, dB (t) / 20) * (1 + 0.10 * std::sin (beat * i + p0)); const double g1 = std::pow (10.0, dB (u) / 20) * (1 + 0.10 * std::sin (beat * (i + 64) + p0)), step = (g1 - g) / 64;
+                for (int k = 0; k < 64 && i + k < n; ++k, g += step) { b.addSample (0, i + k, (float) (g * im)); b.addSample (1, i + k, (float) (g * (im * cr + re * sr))); const double x = re * c - im * s_; im = re * s_ + im * c; re = x; }
+            }
+        }
+        // The hammer: a knock in the wood and a tick of the key
+        Band wood, tick; wood.set (juce::jlimit (300.0, 1400.0, hz * 2.6), 700); tick.set (3600, 2600);
+        for (int i = 0; i < (int) (0.05 * kRate); ++i) { const double x = r.nextDouble() * 2 - 1, v = 0.55 * wood.run (x) * std::exp (-i / (0.011 * kRate)) + 0.5 * tick.run (x) * std::exp (-i / (0.0035 * kRate)); b.addSample (0, i, (float) v); b.addSample (1, i, (float) v); }
+        for (int i = 0; i < (int) (0.16 * kRate); ++i) { const double t = i / kRate, v = 0.16 * std::exp (-t / 0.032) * std::sin (kTau * (92 * t + 0.25 * std::exp (-t / 0.012))); b.addSample (0, i, (float) v); b.addSample (1, i, (float) v); }       // and the frame under it
+        for (int c = 0; c < 2; ++c) { for (int i = 0; i < 40; ++i) b.setSample (c, i, b.getSample (c, i) * (float) i / 40); for (int i = 0; i < 9000; ++i) b.setSample (c, n - 1 - i, b.getSample (c, n - 1 - i) * (float) i / 9000); }
+        level (b, 0.85f); return b;
+    }
+
+    // A singer: a glottal pulse with breath in it, through five formants. `shape` gives the formants at a time in seconds; they
+    // stay where they are whatever the note, as in a throat. The pitch slides up into the note and vibrato comes late.
+    using Mouth = std::array<double, 5>;
+    struct Voice_ { double chest = 0.5, breath = 0.10, vibrato = 24, scoop = 90, attack = 0.02, release = 0.08, dry = 0; int singers = 1; double wide = 1, tilt = 1; };
+    juce::AudioBuffer<float> singer (double hz, double seconds, const Voice_& v, const std::function<Mouth (double)>& shape, int seed)
+    {
+        auto b = blank (seconds); juce::Random r (seed); const int n = b.getNumSamples(), most = juce::jlimit (4, 60, (int) (13000 / hz)); const auto wave = cycle (most, [&] (int h) { return 1.0 / std::pow ((double) h, v.tilt); });
+        static constexpr double gains[5] = { 1.0, 0.62, 0.50, 0.30, 0.16 }, widths[5] = { 95, 120, 190, 280, 380 };
+        for (int s = 0; s < v.singers; ++s)
+        {
+            Band band[5], air; air.set (6200, 5200); double phase = r.nextDouble(), drift = 0, chest = 0; const double cents = v.singers > 1 ? (r.nextDouble() - 0.5) * 22 : 0, rate = 5.1 + r.nextDouble() * 0.9, start = r.nextDouble() * 6, late = v.singers > 1 ? r.nextDouble() * 0.018 : 0, size = 1 + (v.singers > 1 ? (r.nextDouble() - 0.5) * 0.09 : 0);
+            const double pan = v.singers > 1 ? 0.5 + v.wide * ((double) s / (v.singers - 1) - 0.5) : 0.5; const float left = (float) std::cos (pan * kTau / 4), right = (float) std::sin (pan * kTau / 4);
+            for (int i = 0; i < n; ++i)
+            {
+                const double t = i / kRate - late; if (t < 0) continue;
+                if (i % 32 == 0) { const auto f = shape (t); for (int k = 0; k < 5; ++k) band[k].set (juce::jmax (f[(size_t) k] * size, k == 0 ? hz * 1.01 : 0.0), widths[k]); drift += 0.06 * (r.nextDouble() - 0.5) - 0.01 * drift; }
+                const double sway = v.vibrato * juce::jlimit (0.0, 1.0, (t - 0.18) * 2.6) * std::sin (kTau * rate * t + start), slide = -v.scoop * std::exp (-t / 0.028); phase += hz * std::exp2 ((cents + sway + slide + 9 * drift) / 1200) / kRate; phase -= std::floor (phase);
+                const double noise = r.nextDouble() * 2 - 1, x = readCycle (wave, phase) + v.breath * noise * (0.45 + 0.55 * phase);          // the breath comes in puffs, one for each opening
+                chest += 0.055 * (x - chest); double y = v.dry * x + v.chest * chest; for (int k = 0; k < 5; ++k) y += gains[k] * band[k].run (x); y += v.breath * 1.3 * air.run (noise);
+                const double env = juce::jmin (1.0, t / v.attack) * juce::jmin (1.0, (seconds - i / kRate) / v.release); const double e = env * env * (3 - 2 * env); b.addSample (0, i, (float) (y * e) * left); b.addSample (1, i, (float) (y * e) * right);
+            }
+        }
+        level (b, 0.8f); return b;
+    }
+    constexpr Mouth kAh { 900, 1250, 2900, 3900, 4950 }, kOoh { 400, 860, 2700, 3700, 4900 }, kEe { 340, 2700, 3250, 4000, 5000 }, kEh { 640, 2150, 2950, 3950, 5000 }, kOh { 560, 930, 2800, 3800, 4900 }, kHuh { 470, 1980, 2650, 4700, 7000 };
+    Mouth between (const Mouth& a, const Mouth& b, double t) { t = juce::jlimit (0.0, 1.0, t); t = t * t * (3 - 2 * t); Mouth m; for (size_t i = 0; i < 5; ++i) m[i] = a[i] * std::pow (b[i] / a[i], t); return m; }
     Zone zone (const juce::AudioBuffer<float>& b, const juce::String& set, const juce::String& name, int root, int lo = 0, int hi = 127, int velLo = 1, int velHi = 127)
     {
         Zone z; z.name = name; z.path = "builtin:" + set; z.sample = SampleData::create (b, kRate, name, z.path); z.root = root; z.lo = lo; z.hi = hi; z.velLo = velLo; z.velHi = velHi; return z;
     }
     double hertz (int note) { return 440 * std::exp2 ((note - 69) / 12.0); }
 }
-juce::StringArray builtins() { return { "Choir", "Voice chop", "Struck glass", "Soft and hard keys", "Plucked wire", "Beat 140", "Dusty chord", "Machine garden", "Kick click", "Kick knock", "Kick steel", "Kick crunch" }; }
+juce::StringArray builtins() { return { "Choir", "Voice chop", "Struck glass", "Soft and hard keys", "Plucked wire", "Beat 140", "Dusty chord", "Machine garden", "Kick click", "Kick knock", "Kick steel", "Kick crunch",
+                                       "House piano", "Angel ah", "Angel ooh", "Angel chop", "Ghost chop", "Breath choir", "Kick attack" }; }
 
 SampleSet::Ptr builtin (const juce::String& name)
 {
@@ -353,6 +412,24 @@ SampleSet::Ptr builtin (const juce::String& name)
         {
             const int root = 45 + k * 9; auto z = zone (sung (hertz (root), 4.2, 7, true, [] (double) { return std::array<double, 3> { 690, 1120, 2650 }; }, 11 + k), name, "Choir " + juce::MidiMessage::getMidiNoteName (root, true, true, 4), root, k == 0 ? 0 : root - 4, k == 3 ? 127 : root + 4);
             z.own = true; z.loopA = 0.28f; z.loopB = 0.86f; set->zones.push_back (std::move (z));
+        }
+    else if (name == "House piano")
+        for (int k = 0; k < 9; ++k)
+        {
+            const int root = 34 + k * 6; set->zones.push_back (zone (housePiano (hertz (root), juce::jmax (1.6, 3.8 - 0.25 * k), 900 + k), name, "Piano " + juce::MidiMessage::getMidiNoteName (root, true, true, 4), root, k == 0 ? 0 : root - 3, k == 8 ? 127 : root + 2));
+        }
+    else if (name == "Angel ah" || name == "Angel ooh" || name == "Breath choir")
+        for (int k = 0; k < 6; ++k)
+        {
+            const bool ah = name == "Angel ah", choir = name == "Breath choir"; const int root = 53 + k * 5; Voice_ v; v.breath = choir ? 0.26 : ah ? 0.06 : 0.09; v.chest = choir ? 0.8 : ah ? 1.5 : 0.5; v.singers = choir ? 6 : 2; v.wide = choir ? 1.0 : 0.5; v.attack = choir ? 0.05 : 0.03; v.scoop = choir ? 25 : 70; v.release = 0.02; v.tilt = ah ? 0.92 : 1.05; v.vibrato = choir ? 12 : 22;
+            auto z = zone (singer (hertz (root), 2.2, v, [ah, choir] (double t) { return choir ? between (kHuh, kEh, (t - 0.1) * 3) : ah ? between (kEh, kAh, t * 9) : between (kOh, kOoh, t * 7); }, 400 + k * 7 + (ah ? 1 : choir ? 2 : 0)), name, name + " " + juce::MidiMessage::getMidiNoteName (root, true, true, 4), root, k == 0 ? 0 : root - 2, k == 5 ? 127 : root + 2);
+            z.own = true; z.loopA = 0.42f; z.loopB = 0.93f; set->zones.push_back (std::move (z));
+        }
+    else if (name == "Angel chop" || name == "Ghost chop")
+        for (int k = 0; k < 6; ++k)
+        {
+            const bool ghost = name == "Ghost chop"; const int root = 53 + k * 5; Voice_ v; v.breath = ghost ? 0.15 : 0.06; v.chest = ghost ? 0.8 : 1.1; v.singers = ghost ? 3 : 1; v.wide = 0.8; v.attack = ghost ? 0.018 : 0.006; v.scoop = ghost ? 160 : 130; v.vibrato = 10; v.release = ghost ? 0.14 : 0.09; v.tilt = ghost ? 1.1 : 0.88;
+            set->zones.push_back (zone (singer (hertz (root), ghost ? 0.60 : 0.46, v, [ghost] (double t) { return ghost ? between (between (kOoh, kOh, t * 9), kAh, (t - 0.16) * 5) : between (kEe, between (kAh, kEh, (t - 0.2) * 5), (t - 0.012) * 13); }, 700 + k * 11 + (ghost ? 5 : 0)), name, name + " " + juce::MidiMessage::getMidiNoteName (root, true, true, 4), root, k == 0 ? 0 : root - 2, k == 5 ? 127 : root + 2));
         }
     else if (name == "Voice chop") set->zones.push_back (zone (sung (hertz (60), 0.62, 1, false, [] (double t) { const double u = juce::jlimit (0.0, 1.0, (t - 0.12) * 2.2); return std::array<double, 3> { 330 + 330 * u, 2200 - 760 * u, 2900 - 250 * u }; }, 5), name, "Hey C4", 60));
     else if (name == "Struck glass") set->zones.push_back (zone (partials (hertz (72), 3.2, { { 1, 1, 2.6 }, { 2.76, 0.5, 1.5 }, { 5.4, 0.3, 0.9 }, { 8.93, 0.16, 0.5 }, { 13.3, 0.08, 0.3 }, { 1.003, 0.5, 2.9 }, { 2.77, 0.3, 1.2 } }, 0.25, 21), name, "Glass C5", 72));
@@ -369,6 +446,11 @@ SampleSet::Ptr builtin (const juce::String& name)
     else if (name == "Machine garden") set->zones.push_back (zone (machine(), name, "Machine garden", 60));
     else if (name == "Kick click") set->zones.push_back (zone (strike (0.05, 51, [] (double t, double noise)      // a chirp that is over in a few milliseconds
         { const double phase = 180 * t + 5200 * 0.0022 * (1 - std::exp (-t / 0.0022)); return std::exp (-t / 0.007) * std::sin (kTau * phase) + 0.55 * noise * std::exp (-t / 0.0016); }), name, "Click", 60));
+    else if (name == "Kick attack") { double low = 0, high = 0; set->zones.push_back (zone (strike (0.045, 55, [=] (double t, double noise) mutable      // the first moment of a trance kick: a slap around 2 kHz with air above it, over in twelve milliseconds
+        {
+            low += 0.42 * (noise - low); high = noise - low; const double tone = std::sin (kTau * (900 * t + 1500 * 0.0052 * (1 - std::exp (-t / 0.0052)))), slap = t < 0.0045 ? 1.0 : std::exp (-(t - 0.0045) / 0.0017);
+            return 0.62 * tone * slap + 0.85 * low * slap + 0.34 * high * std::exp (-t / 0.0045) + 0.05 * noise * std::exp (-t / 0.012);
+        }), name, "Attack", 60)); set->zones.back().gain = 5; }
     else if (name == "Kick knock") set->zones.push_back (zone (strike (0.14, 52, [] (double t, double noise)      // a beater on a tight skin
         { double y = 0; for (const auto& [hz, amp, len] : { std::array<double, 3> { 172, 1.0, 0.030 }, { 318, 0.7, 0.020 }, { 547, 0.5, 0.013 }, { 1130, 0.42, 0.008 }, { 2380, 0.3, 0.004 } }) y += amp * std::exp (-t / len) * std::sin (kTau * hz * t * (1 + 0.12 * std::exp (-t / 0.006))); return y + 0.5 * noise * std::exp (-t / 0.0022); }), name, "Knock", 60));
     else if (name == "Kick steel") set->zones.push_back (zone (strike (0.7, 53, [] (double t, double noise)       // a hammer on a girder

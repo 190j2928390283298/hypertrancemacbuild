@@ -203,7 +203,7 @@ static void testNewInterface()
             juce::Array<juce::Component*> all; for (auto* k : c.getChildren()) if (k->isVisible() && k->isAccessible() && dynamic_cast<SourceFrame*> (k) == nullptr && dynamic_cast<juce::Label*> (k) == nullptr) all.add (k);
             for (int i = 0; i < all.size(); ++i) { if (! c.getLocalBounds().contains (all[i]->getBounds())) wrong.add (all[i]->getTitle() + " sticks out"); for (int k = 0; k < i; ++k) { const auto over = all[i]->getBounds().getIntersection (all[k]->getBounds()); if (over.getWidth() > 2 && over.getHeight() > 12 && ! (dynamic_cast<Knob*> (all[i]) != nullptr && dynamic_cast<Knob*> (all[k]) != nullptr && over.getHeight() < 24)) wrong.add (all[i]->getTitle() + " over " + all[k]->getTitle()); } if (dynamic_cast<SamplerPanel*> (all[i]) != nullptr) look (*all[i]); }
         };
-        look (*page); check (wrong.isEmpty(), "sampler mode " + juce::String (m) + ": nothing overlaps on the main page: " + wrong.joinIntoString (", ").substring (0, 300));
+        look (*page); look (e.modulation()); check (wrong.isEmpty(), "sampler mode " + juce::String (m) + ": nothing overlaps on the main page: " + wrong.joinIntoString (", ").substring (0, 300));
     }
     p.setValue ("smp_mode", 0); p.setValue ("smp_sync", 0); for (int i = 1; i < 4; ++i) p.setValue ("l" + juce::String (i) + "_sync", 0);
 

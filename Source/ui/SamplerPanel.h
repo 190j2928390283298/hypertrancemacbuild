@@ -83,6 +83,21 @@ private:
     void tick() override;
 };
 
+// Does the pitch follow the keys? The same setting as the Key track knob of the sample editor, which can also stop halfway.
+class TrackSwitch : public Toggle, private Ticking
+{
+public:
+    explicit TrackSwitch (Ui& u) : Toggle (u, "smp_track", "Keytracking"), Ticking (u), ui (u) { tick(); }
+private:
+    Ui& ui; int shown = -2;
+    void tick() override
+    {
+        const int now = juce::roundToInt (ui.proc.value ("smp_track") * 100); if (now == shown) return; shown = now;
+        setButtonText (now >= 100 ? "Keytracking on" : now <= 0 ? "Fixed pitch" : "Keytracking " + juce::String (now) + "%");
+        setTooltip (now <= 0 ? "Fixed pitch: every key plays the sample at its own pitch, for kicks, loops and chops. Click to let the pitch follow the keys." : "Keytracking: the pitch follows the keys, and a zone's root key plays it as it was recorded. Click for the same pitch on every key.");
+    }
+};
+
 class SamplerPanel : public juce::Component, private Ticking
 {
 public:
@@ -93,7 +108,7 @@ public:
 private:
     Ui& ui;
     theme::Backdrop backdrop; motion::Cells lights { *this, [this] (int) { repaint(); } };
-    Toggle on; Segments mode; SampleMenu menu; PlayButton play; Action presets, edit;
+    Toggle on; Segments mode; SampleMenu menu; PlayButton play; Action presets, edit; TrackSwitch track;
     SampleDisplay screen;
     std::map<juce::String, std::unique_ptr<Knob>> knobs; Choice division;
     int shownMode = -1; bool lit = true, synced = false;

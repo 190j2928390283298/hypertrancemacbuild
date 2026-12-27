@@ -103,7 +103,8 @@ void StepGrid::tick()
     const auto v = ui.proc.pattern.values();
     if (st != steps || m != mode || pl != playing || v != shown || ro != root)
     {
-        const bool another = hold == Hold::nothing && v != shown; steps = st; mode = m; playing = pl; shown = v; root = ro; const int had = columns; columns = st <= 16 ? 16 : st <= 32 ? 32 : 64;
+        // Only a pattern that was loaded brings its own view. An edit, undo and redo leave the zoom and both scroll positions as they are
+        const bool another = hold == Hold::nothing && ui.proc.patternLoads != loads; loads = ui.proc.patternLoads; steps = st; mode = m; playing = pl; shown = v; root = ro; const int had = columns; columns = st <= 16 ? 16 : st <= 32 ? 32 : 64;
         if (columns != had) aim (viewTo >= (float) had - 0.01f ? (float) columns : viewTo, fromTo, true);      // all of it stays all of it
         if (another) showNotes(); if (mode == Sequencer::Off) letGo(); repaint();
     }
@@ -273,6 +274,12 @@ void StepGrid::erase (juce::Point<float> a, juce::Point<float> b)
 
 void StepGrid::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isMiddleButtonDown())                                                               // also while the sequencer is off, and never a change to the pattern
+    {
+        if (hold != Hold::nothing || ! inRoll (e.position)) return;
+        dragging = true; dragFrom = e.position; aim (viewTo, fromTo, true); dragStart = from; dragTop = top; hoverStep = hoverLane = hoverNote = -1; hoverEnd = false; setMouseCursor (juce::MouseCursor::DraggingHandCursor); repaint(); return;
+    }
+    if (dragging) return;
     activeLane = -1; hold = Hold::nothing; begun = moved = false; last = press = e.position; pressTime = timeAt (e.position.x); const bool rightButton = e.mods.isPopupMenu();
     if (const auto bar = strip(); ! bar.isEmpty() && bar.expanded (0, 1.5f).contains (e.position)) { panning = true; mouseDrag (e); return; }
     if (! live() && ! rightButton && plaque().contains (e.position)) { auto& p = *ui.proc.apvts.getParameter ("seq_mode"); p.beginChangeGesture(); p.setValueNotifyingHost (p.convertTo0to1 (1)); p.endChangeGesture(); tick(); return; }
@@ -296,8 +303,16 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
     erasing = activeLane == laneOn && ui.proc.pattern.get (laneOn, stepAt (e.position.x)) > 0.5f;
     edit (e.position);
 }
+bool StepGrid::inRoll (juce::Point<float> p) const { const auto r = lane (laneNote); return p.y >= 0 && p.y < (float) getHeight() && p.x >= 0 && p.x <= r.getRight(); }
 void StepGrid::mouseDrag (const juce::MouseEvent& e)
 {
+    if (dragging)
+    {
+        // The place that was taken hold of stays under the mouse, as far as there is more to see
+        const float w = lane (laneNote).getWidth(); const float wanted = dragStart - (e.position.x - dragFrom.x) / w * view;
+        if (view < (float) columns) aim (view, wanted, true);
+        scrollTo (dragTop + juce::roundToInt ((e.position.y - dragFrom.y) / (float) kRowHeight)); return;
+    }
     if (panning) { const auto bar = strip(); aim (view, (e.position.x - bar.getX()) / bar.getWidth() * (float) columns - view * 0.5f, true); return; }
     if (hold != Hold::nothing && ! live()) { letGo(); return; }                                      // it was switched off in the middle of a drag
     auto& pat = ui.proc.pattern; if (hold != Hold::nothing) follow (e.position);
@@ -332,7 +347,11 @@ void StepGrid::mouseDrag (const juce::MouseEvent& e)
     last = e.position;
 }
 void StepGrid::letGo() { quiet(); activeLane = -1; hold = Hold::nothing; heldStep = hoverStep = hoverLane = hoverNote = -1; hoverEnd = panning = false; repaint(); }
-void StepGrid::mouseUp (const juce::MouseEvent& e) { letGo(); mouseMove (e); }
+void StepGrid::mouseUp (const juce::MouseEvent& e)
+{
+    if (dragging) { dragging = false; mouseMove (e); repaint(); return; }
+    letGo(); mouseMove (e);
+}
 void StepGrid::mouseMove (const juce::MouseEvent& e)
 {
     int l = -1, s = -1; bool end = false; const bool on = live(), bar = ! strip().isEmpty() && strip().expanded (0, 1.5f).contains (e.position);
@@ -352,7 +371,7 @@ void StepGrid::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
 juce::String StepGrid::getTooltip()
 {
     if (mode == Sequencer::Off) return "The sequencer is off, so its pattern is kept as it is. Click the sign to switch it on and edit.";
-    static const char* tips[] = { "Click to switch steps on or off. Drag to paint.", "Click to place a note. Click a note to hear it, drag it to move it, drag its right end to make it longer or shorter (Alt for any length). Hold the right button and drag to erase. The mouse wheel scrolls through 64 pitches. Ctrl and the wheel zoom, Shift and the wheel move sideways.",
+    static const char* tips[] = { "Click to switch steps on or off. Drag to paint.", "Click to place a note. Click a note to hear it, drag it to move it, drag its right end to make it longer or shorter (Alt for any length). Hold the right button and drag to erase. The mouse wheel scrolls through 64 pitches. Ctrl and the wheel zoom, Shift and the wheel move sideways. Hold the middle button to drag the view.",
                                   "How hard each step plays.", "How long each step holds, up to a whole step. For longer notes drag the end of the note above.", "How likely each step is to play.",
                                   "Repeats inside one step.", "Modulation sent by each step. Choose Step mod as a source in the router to use it." };
     return hoverLane >= 0 && activeLane < 0 ? juce::String (tips[hoverLane]) + (hoverLane == laneNote || hoverLane == laneOn ? "" : " Right-click to reset.") : juce::String();
@@ -437,6 +456,7 @@ void TrackerView::mouseMove (const juce::MouseEvent& e)
 }
 void TrackerView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isMiddleButtonDown()) { grabRow = first; dragLane = -1; return; }                  // drags the list, never a value
     find (e.getPosition(), dragLane, dragStep); if (! live()) dragLane = -1;                      // switched off: the pattern stays as it is
     if (dragStep < 0 || dragLane < 0) { dragLane = -1; return; }
     ui.proc.beginEdit();
@@ -453,6 +473,7 @@ void TrackerView::hear()                                 // the note of the row 
 }
 void TrackerView::mouseDrag (const juce::MouseEvent& e)
 {
+    if (grabRow >= 0) { scrollTo (grabRow - juce::roundToInt ((float) e.getDistanceFromDragStartY() / (float) kRow)); return; }
     if (! live()) { mouseUp (e); dragLane = -1; return; }
     if (wiping) { int l, s; find ({ 10, e.y }, l, s); if (s >= 0) for (int k = juce::jmin (s, dragStep); k <= juce::jmax (s, dragStep); ++k) ui.proc.pattern.set (laneOn, k, 0); return; }
     if (dragLane <= laneOn || std::abs (e.getDistanceFromDragStartY()) < 3) return;
@@ -527,8 +548,8 @@ SeqPage::SeqPage (Ui& u)
           for (const auto& p : ui.bank.list (Kind::Patch)) if (! p.isFactory() && p.name == ui.proc.presetName) { const auto r = ui.bank.storeSequence (p); say (r.failed() ? r.getErrorMessage() : "Stored in " + p.name + ".", r.failed()); return; }
           if (ui.openBrowser) ui.openBrowser (Kind::Patch, {});
       }),
-      presets ("Browse", "All patterns, with search, favourites and categories.", [this] { ui.openBrowser (Kind::Seq, {}); }),
-      randomise ("Randomise", "Write a new random pattern.", [this] { ui.proc.randomise (Kind::Seq); }),
+      presets ("Browse", "All patterns, with search, favorites and categories.", [this] { ui.openBrowser (Kind::Seq, {}); }),
+      randomise ("Randomize", "Write a new random pattern.", [this] { ui.proc.randomise (Kind::Seq); }),
       clear ("Clear", "Reset the pattern to straight steps.", [this] { ui.proc.initialise (Kind::Seq); }),
       left ("<", "Shift the pattern one step earlier.", [this] { shift (1); }),
       right (">", "Shift the pattern one step later.", [this] { shift (-1); }),

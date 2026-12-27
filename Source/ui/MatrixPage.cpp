@@ -19,7 +19,7 @@ namespace
     constexpr int kInputs[4][8] = { { dPitch1, dPos1, dLvl1, dPan1, dDetune1, dFm, dRing, dSub }, { dPitch2, dPos2, dLvl2, dPan2, dDetune2, dNoise, dPitch, dDetune },
                                     { dCut1, dRes1, dDrive1, dCut2, dRes2, dCut12, dAmp, dPan }, { dLfo1, dLfo2, dLfo3, dDist, dFxCut, dDelayMix, dRevMix, dWidth } };
     // Then four narrow ones: the main control and the mix of each effects unit, Engine Core, and the sampler.
-    constexpr const char* kInputHeads[8] = { "Oscillator 1", "Oscillator 2", "Filter, amp", "LFO, effects", "FX main", "FX mix", "Core", "Sampler" };
+    constexpr const char* kInputHeads[8] = { "Oscillator 1", "Oscillator 2", "Filter, amp", "LFO, effects", "FX unit", "FX mix", "Core", "Sampler" };
     constexpr float kColumnX[8] = { 630, 718, 806, 894, 982, 1030, 1075, 1153 };
     constexpr bool narrow (int d) { return d >= dFxMain && d < dCoreX; }
     juce::String shortName (int d)
@@ -29,12 +29,16 @@ namespace
         switch (d) { case dLfo3: return "LFO 3"; case dLfo1: return "LFO 1"; case dLfo2: return "LFO 2"; case dDist: return "Dist"; case dFxCut: return "Cutoff"; case dDelayMix: return "Delay"; case dRevMix: return "Reverb"; case dCut12: return "Cut 1+2"; case dDetune: return "Detune"; case dPitch: return "Pitch"; case dSub: return "Sub"; default: break; }
         return narrow (d) ? juce::String::charToString ((juce::juce_wchar) ('A' + (d - dFxMain) % 10)) : choices::dests()[d];
     }
+    // The controls of an effects unit share one socket, the one marked with its letter, and Drive 2 sits with Drive 1
+    constexpr int jackOf (int d) { return d == dDrive2 ? (int) dDrive1 : d >= dFxControl && d < dDrive2 ? dFxMain + (d - dFxControl) / kFxControls : d; }
+    constexpr int kNumJacks = dFxControl;
 
     float smoothTowards (float now, float target) { return std::abs (target - now) < 0.004f ? target : now + (target - now) * 0.5f; }
 }
 
 juce::Colour cableColour (int source) { return skin().cable (source); }
 
+int PatchBay::socketOf (int d) { return jackOf (d); }
 Point PatchBay::outputJack (int source)
 {
     for (int i = 0; i < 18; ++i) if (kOutputs[i] == source) return { kSources.getX() + 40 + (float) (i % 3) * 74, 60 + (float) (i / 3) * 64 };
@@ -42,6 +46,7 @@ Point PatchBay::outputJack (int source)
 }
 Point PatchBay::inputJack (int dest)
 {
+    dest = jackOf (dest);
     if (dest >= dSmpLevel) return { kColumnX[7] + 18, 57 + (float) (dest - dSmpLevel) * 33.5f };
     if (dest >= dCoreX && dest < dLfo3)  return { kColumnX[6] + 18, 59 + (float) (dest - dCoreX) * 46 };
     if (narrow (dest)) return { kColumnX[4 + (dest - dFxMain) / 10] + 18, 57 + (float) ((dest - dFxMain) % 10) * 37 };
@@ -84,7 +89,7 @@ std::pair<Point, Point> PatchBay::endsOf (int slot) const
     {
         int n = 0, mine = 0;
         for (int i = 0; i < kNumMatrix; ++i)
-            if (const auto q = routing::get (ui.proc, i); q.active() && (output ? q.src == r.src : q.dst == r.dst)) { if (i == slot) mine = n; ++n; }
+            if (const auto q = routing::get (ui.proc, i); q.active() && (output ? q.src == r.src : jackOf (q.dst) == jackOf (r.dst))) { if (i == slot) mine = n; ++n; }
         const float gap = n > 1 ? juce::jmin (5.0f, 14.0f / (float) (n - 1)) : 0.0f;
         return ((float) mine - (float) (n - 1) * 0.5f) * gap;
     };
@@ -211,10 +216,12 @@ void PatchBay::tick()
         const float shown = smoothTowards (sourceLevel[(size_t) s], v);
         if (std::abs (shown - sourceLevel[(size_t) s]) > 0.003f) { sourceLevel[(size_t) s] = shown; dirty (juce::Rectangle<float> (60, 8).withCentre (outputJack (s) + Point (0, 22))); }
     }
-    for (int d = 1; d < kNumDests; ++d)
+    float shared[kNumJacks]; for (int d = 1; d < kNumJacks; ++d) shared[d] = ui.proc.liveMod (d);
+    for (int d = dFxControl; d < kNumDests; ++d) if (const float v = ui.proc.liveMod (d); std::abs (v) > std::abs (shared[jackOf (d)])) shared[jackOf (d)] = v;
+    for (int d = 1; d < kNumJacks; ++d)
     {
         const float scale = d <= dPitch2 ? 1.0f / 12.0f : 1.0f;
-        const float v = smoothTowards (destLevel[(size_t) d], sounding ? juce::jlimit (-1.0f, 1.0f, ui.proc.liveMod (d) * scale) : 0.0f);
+        const float v = smoothTowards (destLevel[(size_t) d], sounding ? juce::jlimit (-1.0f, 1.0f, shared[d] * scale) : 0.0f);
         if (std::abs (v - destLevel[(size_t) d]) > 0.003f) { destLevel[(size_t) d] = v; dirty (juce::Rectangle<float> (70, 8).withPosition (inputJack (d) + Point (18, 5))); }
     }
     for (const auto& c : cables) if (c.on && moving[c.src]) repaint (c.rope.bounds().expanded (3).getSmallestIntegerContainer());
@@ -225,7 +232,7 @@ PatchBay::Jack PatchBay::jackAt (Point p, float radius) const
 {
     Jack best; float d = radius;
     for (int s = 1; s < kNumSources; ++s) if (const float q = outputJack (s).getDistanceFrom (p); q < d) { d = q; best = { true, s }; }
-    for (int t = 1; t < kNumDests; ++t)   if (const float q = inputJack (t).getDistanceFrom (p); q < d) { d = q; best = { false, t }; }
+    for (int t = 1; t < kNumJacks; ++t)   if (const float q = inputJack (t).getDistanceFrom (p); q < d) { d = q; best = { false, t }; }
     return best;
 }
 
@@ -334,7 +341,7 @@ void PatchBay::finishPlugging()
             cables[(size_t) made].rope.nudge ({ 0, 2 });
             cables[(size_t) made].on = true; cables[(size_t) made].src = src; cables[(size_t) made].dst = dst;
             focus = {}; selection.set (made); contact (made);
-            say ("Patched " + choices::sources()[src] + " to " + choices::dests()[dst] + ".");
+            say ("Patched " + choices::sources()[src] + " to " + ui.proc.destName (dst) + ".");
         }
         else
         {
@@ -353,21 +360,22 @@ void PatchBay::finishPlugging()
         c.on = false;
         routing::disconnect (ui.proc, slot);
         selection.set (-1);
-        say ("Unplugged " + choices::sources()[r.src] + " from " + choices::dests()[r.dst] + ". Undo brings it back.");
+        say ("Unplugged " + choices::sources()[r.src] + " from " + ui.proc.destName (r.dst) + ". Undo brings it back.");
         repaint(); return;
     }
+    if (! to.output && ! movingOutput && jackOf (r.dst) == to.index) { contact (slot); return; }        // back into the socket it came from
     const auto result = to.output != movingOutput ? routing::Result::invalid : routing::reroute (ui.proc, slot, movingOutput ? to.index : r.src, movingOutput ? r.dst : to.index);
     if (result != routing::Result::ok) explain (result);
     sync (false);                                                          // new sockets, new length
     c.rope.nudge ({ 0, 2 });
     if (const auto now = routing::get (ui.proc, slot); result == routing::Result::ok && (now.src != r.src || now.dst != r.dst))
-        { contact (slot); say ("Moved to " + (movingOutput ? choices::sources()[now.src] : choices::dests()[now.dst]) + "."); }
+        { contact (slot); say ("Moved to " + (movingOutput ? choices::sources()[now.src] : ui.proc.destName (now.dst)) + "."); }
     repaint();
 }
 void PatchBay::contact (int slot)                     // both sockets of a cable light up as it is pushed home
 {
     const auto& c = cables[(size_t) slot];
-    lights.kick (200 + socketKey ({ true, c.src })); lights.kick (200 + socketKey ({ false, c.dst }));
+    lights.kick (200 + socketKey ({ true, c.src })); lights.kick (200 + socketKey ({ false, jackOf (c.dst) }));
 }
 void PatchBay::lightMoved (int key)
 {
@@ -531,12 +539,12 @@ bool PatchBay::keyPressed (const juce::KeyPress& k)
 juce::String PatchBay::getTooltip()
 {
     if (mode != Mode::idle) return {};
-    if (hoverCable >= 0) return routing::describe (routing::get (ui.proc, hoverCable)) + "\nDrag up or down for depth. Double-click inverts.";
+    if (hoverCable >= 0) return routing::describe (ui.proc, routing::get (ui.proc, hoverCable)) + "\nDrag up or down for depth. Double-click inverts.";
     if (hover.valid())
     {
         juce::StringArray to;
-        for (int i = 0; i < kNumMatrix; ++i) if (touches (i, hover)) to.add (hover.output ? choices::dests()[cables[(size_t) i].dst] : choices::sources()[cables[(size_t) i].src]);
-        const auto name = hover.output ? choices::sources()[hover.index] : choices::dests()[hover.index];
+        for (int i = 0; i < kNumMatrix; ++i) if (touches (i, hover)) to.add (hover.output ? ui.proc.destName (cables[(size_t) i].dst) : choices::sources()[cables[(size_t) i].src]);
+        const auto name = hover.output ? choices::sources()[hover.index] : ui.proc.destName (hover.index);
         return name + (to.isEmpty() ? ". Nothing patched. Drag to connect." : (hover.output ? " feeds " : " is moved by ") + to.joinIntoString (", ") + ".");
     }
     return {};
@@ -546,7 +554,7 @@ juce::PopupMenu PatchBay::menu (int slot)
 {
     const auto r = routing::get (ui.proc, slot);
     juce::PopupMenu m, via;
-    m.addSectionHeader (choices::sources()[r.src] + " > " + choices::dests()[r.dst]);
+    m.addSectionHeader (choices::sources()[r.src] + " > " + ui.proc.destName (r.dst));
     m.addItem ("Invert", [this, slot] { routing::invert (ui.proc, slot); });
     m.addItem (r.isBipolar() ? "Make unipolar" : "Make bipolar", [this, slot] { routing::togglePolarity (ui.proc, slot); });
     const auto names = choices::sources();
@@ -583,7 +591,7 @@ void PatchBay::refreshStrip()
     static const auto same = [] (float a, float b) { return std::abs (a - b) < 0.0005f; };
     if (const float now = r.amt + (float) r.via * 10 + (float) r.pol * 1000; ! same (now, (float) getProperties().getWithDefault ("shown", 0.0f))) { getProperties().set ("shown", now); repaint(); }
 }
-void PatchBay::focusDestination (int dest) { focus = { false, dest }; selection.set (topCableAt (focus)); repaint(); }
+void PatchBay::focusDestination (int dest) { focus = { false, jackOf (dest) }; selection.set (topCableAt (focus)); repaint(); }
 
 // ---------------------------------------------------------------- Painting
 void PatchBay::paintBackground (juce::Graphics& g)
@@ -613,7 +621,7 @@ void PatchBay::paintBackground (juce::Graphics& g)
         drawText (g, kInputHeads[c], { x, 24, c < 4 ? 88.0f : 72.0f, 12 }, 10, wellInk, juce::Justification::centredLeft, true);
         if (c > 0) { g.setColour (shade); g.fillRect (x - 3, 23.0f, 1.0f, 386.0f); g.setColour (steel.withAlpha (0.4f)); g.fillRect (x - 2, 23.0f, 1.0f, 386.0f); }
     }
-    for (int d = 1; d < kNumDests; ++d) drawArt (g, Art::jack, juce::Rectangle<float> (kJack, kJack).withCentre (inputJack (d)));
+    for (int d = 1; d < kNumJacks; ++d) drawArt (g, Art::jack, juce::Rectangle<float> (kJack, kJack).withCentre (inputJack (d)));
 }
 
 void PatchBay::paintJacks (juce::Graphics& g)
@@ -645,10 +653,10 @@ void PatchBay::paintJacks (juce::Graphics& g)
         if (over > 0) ring (c, wellInk.withMultipliedAlpha (over), 2);
         if (spark > 0) { light::bloom (g, c, kJack * 0.9f, col, 0.8f * spark); g.setColour (col.withAlpha (spark)); g.drawEllipse (juce::Rectangle<float> (kJack, kJack).withCentre (c).expanded (kJack * 0.4f * (1 - spark)), 2.0f); }      // contact
         if (j == lit) return;
-        if (chosen.on && (j.output ? chosen.src : chosen.dst) == j.index) ring (c, wellValue, 2.4f);
+        if (chosen.on && (j.output ? chosen.src : jackOf (chosen.dst)) == j.index) ring (c, wellValue, 2.4f);
     };
     bool srcUsed[kNumSources] = {}; int dstUsed[kNumDests] = {};
-    for (int i = 0; i < kNumMatrix; ++i) if (cables[(size_t) i].on) { srcUsed[cables[(size_t) i].src] = true; ++dstUsed[cables[(size_t) i].dst]; }
+    for (int i = 0; i < kNumMatrix; ++i) if (cables[(size_t) i].on) { srcUsed[cables[(size_t) i].src] = true; ++dstUsed[jackOf (cables[(size_t) i].dst)]; }
 
     for (int i = 0; i < 18; ++i)
     {
@@ -656,11 +664,11 @@ void PatchBay::paintJacks (juce::Graphics& g)
         state ({ true, s }, c, srcUsed[s], cableColour (s));
         meter ({ c.x - 26, c.y + 20, 52, 3 }, sourceLevel[(size_t) s], sourceIsBipolar (s));
     }
-    for (int d = 1; d < kNumDests; ++d)
+    for (int d = 1; d < kNumJacks; ++d)
     {
         const auto c = inputJack (d);
         juce::Colour col = volt;
-        for (const auto& k : cables) if (k.on && k.dst == d) col = cableColour (k.src);
+        for (const auto& k : cables) if (k.on && jackOf (k.dst) == d) col = cableColour (k.src);
         state ({ false, d }, c, dstUsed[d] > 0, dstUsed[d] > 1 ? wellInk : col);
         const bool on = dstUsed[d] > 0; const float w = narrow (d) ? 10.0f : d >= dCoreX && d != dLfo3 ? 34.0f : 46.0f;
         if (on) meter ({ c.x + 19, c.y + 5, w, 3 }, destLevel[(size_t) d], true);
@@ -724,7 +732,7 @@ void PatchBay::paintStrip (juce::Graphics& g)
         const auto r = routing::get (ui.proc, grabbed);
         const int src = grabbed >= 0 ? r.src : pressed.output ? pressed.index : 0, dst = grabbed >= 0 ? r.dst : pressed.output ? 0 : pressed.index;
         const auto a = movingOutput ? (snap.valid() ? choices::sources()[snap.index] : juce::String ("...")) : choices::sources()[src];
-        const auto b = movingOutput ? choices::dests()[dst] : (snap.valid() ? choices::dests()[snap.index] : juce::String ("..."));
+        const auto b = movingOutput ? ui.proc.destName (dst) : (snap.valid() ? ui.proc.destName (snap.index) : juce::String ("..."));
         drawText (g, a + " > " + b, top, 10, hot, juce::Justification::centredLeft, true);
         drawText (g, snap.valid() ? "Release to patch." : grabbed >= 0 ? "Drop on another socket, or on empty space to unplug." : "Drop on a lit socket.", low, 10, ice, juce::Justification::centredLeft);
         return;
@@ -733,14 +741,14 @@ void PatchBay::paintStrip (juce::Graphics& g)
     {
         const auto r = routing::get (ui.proc, s);
         g.setColour (cableColour (r.src)); g.fillRect (top.getX(), top.getY() + 3, 9.0f, 9.0f); g.setColour (juce::Colours::white); g.drawRect (top.getX(), top.getY() + 3, 9.0f, 9.0f, 1.0f);
-        drawText (g, juce::String (s + 1).paddedLeft ('0', 2) + "  " + choices::sources()[r.src] + " > " + choices::dests()[r.dst], top.withTrimmedLeft (15), 10, hot, juce::Justification::centredLeft, true);
+        drawText (g, juce::String (s + 1).paddedLeft ('0', 2) + "  " + choices::sources()[r.src] + " > " + ui.proc.destName (r.dst), top.withTrimmedLeft (15), 10, hot, juce::Justification::centredLeft, true);
         const auto span = routing::range (r.dst, r.amt);
         drawText (g, messageTicks > 0 ? message : (span.isEmpty() ? routing::percent (r.amt) : span) + (r.isBipolar() ? ", swings both ways" : ", pushes one way") + (r.via > 0 ? ", via " + choices::sources()[r.via] : juce::String()),
                   low, 10, messageTicks > 0 ? violet : ice, juce::Justification::centredLeft);
         return;
     }
     const int n = routing::count (ui.proc);
-    drawText (g, focus.valid() ? (focus.output ? choices::sources()[focus.index] + " output" : choices::dests()[focus.index] + " input") : "Cables " + juce::String (n).paddedLeft ('0', 2) + "/" + juce::String (kNumMatrix),
+    drawText (g, focus.valid() ? (focus.output ? choices::sources()[focus.index] + " output" : ui.proc.destName (focus.index) + " input") : "Cables " + juce::String (n).paddedLeft ('0', 2) + "/" + juce::String (kNumMatrix),
               top, 10, hot, juce::Justification::centredLeft, true);
     drawText (g, messageTicks > 0 ? message : "Drag from an output to an input. Click a cable to select it.", low, 10, messageTicks > 0 ? violet : ice, juce::Justification::centredLeft);
 }
@@ -780,9 +788,9 @@ void PatchBay::paint (juce::Graphics& g)
         drawText (g, s, r, 10, on ? wellInk : wellLabel, j, on);
     };
     bool srcOn[kNumSources] = {}, dstOn[kNumDests] = {};
-    for (const auto& c : cables) if (c.on) srcOn[c.src] = dstOn[c.dst] = true;
+    for (const auto& c : cables) if (c.on) srcOn[c.src] = dstOn[jackOf (c.dst)] = true;
     for (int s = 1; s < kNumSources; ++s) name (choices::sources()[s], juce::Rectangle<float> (74, 12).withCentre (outputJack (s) - Point (0, 24)), srcOn[s], juce::Justification::centred);
-    for (int d = 1; d < kNumDests; ++d)   name (shortName (d), juce::Rectangle<float> (narrow (d) ? 18.0f : d >= dCoreX && d != dLfo3 ? 44.0f : 56.0f, 12).withPosition (inputJack (d) + Point (19, narrow (d) ? -7.0f : -11.0f)), dstOn[d], juce::Justification::centredLeft);
+    for (int d = 1; d < kNumJacks; ++d)   name (shortName (d), juce::Rectangle<float> (narrow (d) ? 18.0f : d >= dCoreX && d != dLfo3 ? 44.0f : 56.0f, 12).withPosition (inputJack (d) + Point (19, narrow (d) ? -7.0f : -11.0f)), dstOn[d], juce::Justification::centredLeft);
 
     for (int k = 0; k < n; ++k) if (mode != Mode::plugging) paintTag (g, order[(size_t) k], lights.get (500 + order[(size_t) k]));
 
@@ -816,7 +824,7 @@ RouterPanel::RouterPanel (Ui& u, MatrixSelection& s) : Ticking (u), ui (u), sele
     for (int i = 0; i < kNumMatrix; ++i)
     {
         auto& q = slot[i];
-        q.dst = std::make_unique<Choice> (u, routing::id (i, "dst"));
+        q.dst = std::make_unique<TargetChoice> (u, routing::id (i, "dst"));
         q.via = std::make_unique<Choice> (u, routing::id (i, "via"));
         q.src = std::make_unique<Choice> (u, routing::id (i, "src"));
         q.amount = std::make_unique<Knob> (u, routing::id (i, "amt"), "", Knob::Fader);

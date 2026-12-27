@@ -70,7 +70,7 @@ public:
     SampleDisplay& display() { return screen; }
     EnvScreen& volume() { return envelope; }
 private:
-    Ui& ui; std::function<void()> close; Segments mode; SampleMenu menu; PlayButton play; ZoneMap map; SampleDisplay screen; MenuBox pick;
+    Ui& ui; std::function<void()> close; Segments mode; SampleMenu menu; PlayButton play; TrackSwitch track; ZoneMap map; SampleDisplay screen; MenuBox pick;
     Action done, presets, add, replace, copy, remove, spread; juce::ToggleButton own { "Its own start, end and loop" }; juce::OwnedArray<Field> fields;
     std::map<juce::String, std::unique_ptr<Knob>> knobs; std::map<juce::String, std::unique_ptr<Choice>> choices_; std::map<juce::String, std::unique_ptr<Toggle>> toggles;
     EnvScreen envelope; Segments envChoice; juce::OwnedArray<Knob> faders;       // the sampler's own volume envelope, like those of the main page

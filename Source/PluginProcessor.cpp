@@ -9,7 +9,7 @@ static juce::String formatValue (const ParamDef& d, float v)
 {
     const auto& id = d.id;
     auto ends = [&id] (const char* s) { return id.endsWith (s); };
-    if (ends ("cutoff") || ends ("_freq") || ends ("_lf") || ends ("_mf") || ends ("_hf"))
+    if (ends ("cutoff") || ends ("_freq") || ends ("_lf") || ends ("_mf") || ends ("_hf") || ends ("_lx") || ends ("_hx"))
         return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
     if (id == "smp_size")                                     return juce::String (v, v < 10 ? 1 : 0) + " ms";
     if (id == "smp_dens")                                     return juce::String (v, v < 10 ? 1 : 0) + " /s";
@@ -129,7 +129,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout (std
         {
             case ParamDef::Bool:   layout.add (std::make_unique<juce::AudioParameterBool> (pid, d.name, d.def > 0.5f)); break;
             case ParamDef::Choice:
-                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
+                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56, 72 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
                 { layout.add (std::make_unique<GrownChoice> (pid, d.name, d.items, before)); break; }
                 layout.add (std::make_unique<juce::AudioParameterChoice> (pid, d.name, d.items, (int) d.def)); break;
             case ParamDef::Int:    layout.add (std::make_unique<juce::AudioParameterInt> (pid, d.name, (int) d.min, (int) d.max, (int) d.def,
@@ -313,12 +313,13 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     }
 
     double bpm = 140, ppq = freePpq;
-    bool transport = false;
+    bool transport = false; Sequencer::Loop loop;
     if (auto* head = getPlayHead())
         if (auto pos = head->getPosition())
         {
             if (auto t = pos->getBpm()) if (*t > 1) bpm = *t;
             if (auto q = pos->getPpqPosition(); q && pos->getIsPlaying()) { ppq = *q; transport = true; }
+            if (transport && pos->getIsLooping()) if (auto points = pos->getLoopPoints(); points && points->ppqEnd > points->ppqStart) loop = { points->ppqStart, points->ppqEnd };
         }
     bpmForUi.store (bpm, std::memory_order_relaxed);
 
@@ -336,7 +337,7 @@ void Processor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer
     for (auto& b : binds) if (! b.smooth || (snap && b.early)) *b.target = b.source->load (std::memory_order_relaxed);
     if (soundChanged.exchange (false)) { dipHold = (int) (0.009 * getSampleRate()); engine.fitVoices (smoothed); }
     sequenced.clear();
-    sequencer.process (midi, sequenced, total, bpm, ppq, transport, smoothed, pattern);
+    sequencer.process (midi, sequenced, total, bpm, ppq, transport, smoothed, pattern, loop);
     midi.clear();
     playAudition (total);
 
@@ -563,6 +564,29 @@ void Processor::setDistortionType (int u, int type)
     setFxValue (u, Distortion::type_, (float) type);
     for (int i = 0; i < 3; ++i) setFxValue (u, Distortion::x1 + i, distInfo (type).def[i]);
 }
+void Processor::setCompressorMode (int u, int mode)
+{
+    beginEdit();
+    const auto& t = fxType (fxComp); setFxValue (u, t.find ("mode"), (float) mode);
+    setFxValue (u, t.find ("up"), mode == cmMultiband ? 0.0f : 1.0f);         // only OTT also lifts what is quiet, until it is asked for
+}
+// What a target of the router is called now. A control of an effects unit goes by the effect that is in the unit
+juce::String Processor::destName (int d) const
+{
+    int u = -1, control = -1;
+    if (d >= dFxControl && d < dDrive2) { u = kDefaultFxOrder[(size_t) ((d - dFxControl) / kFxControls)]; control = (d - dFxControl) % kFxControls; }
+    else if (d >= dFxMain && d < dCoreX) { u = kDefaultFxOrder[(size_t) ((d - dFxMain) % 10)]; const auto& t = fxType (fxIn (u)); control = d < dFxMix ? t.main : t.mix; }
+    if (u < 0) return choices::dests()[d];
+    const int id = fxIn (u); const auto& t = fxType (id); const int letter = unitLetter (u);
+    if (d >= dFxControl && fxDest (letter, id, control) == dOff) control = -1;
+    if (control < 0) return "FX " + unitName (u) + " (unused)";
+    juce::String label (t.controls[(size_t) control].label);
+    if (id == fxDist && control >= Distortion::x1) { const auto* own = distInfo ((int) fxValue (u, Distortion::type_)).extra[control - Distortion::x1]; if (own == nullptr) return "FX " + unitName (u) + " (unused)"; label = own; }
+    if (id == fxComp && control >= t.find ("lg") && control <= t.find ("hg")) label << " gain";
+    static const std::map<int, const char*> brief { { fxDist, "Dist" }, { fxFilter, "FX filter" }, { fxComp, "Comp" } };
+    const auto b = brief.find (id); int same = 0; for (int k = 0; k < kNumFx; ++k) same += fxIn (k) == id;
+    return (b != brief.end() ? juce::String (b->second) : juce::String (t.name)) + " " + (label.length() > 1 && ! juce::CharacterFunctions::isUpperCase (label[1]) ? label.substring (0, 1).toLowerCase() + label.substring (1) : label) + (same > 1 ? " (" + unitName (u) + ")" : juce::String());
+}
 void Processor::refreshUnits()
 {
     const juce::ScopedLock held (unitLock);
@@ -607,10 +631,14 @@ juce::Result Processor::readScala (const juce::String& text, Tuning& t)
 }
 
 // ------------------------------------------------------------ Starting point
-juce::File Processor::defaultPatchFile() { return juce::SharedResourcePointer<Prefs>()->file->getFile().getSiblingFile ("Default.htpatch"); }
+juce::File Processor::defaultPatchFile (bool toWrite) 
+{
+    const auto now = juce::SharedResourcePointer<Prefs>()->file->getFile().getSiblingFile ("Default.hrt"), before = now.withFileExtension ("htpatch");       // up to version 11
+    return toWrite || now.existsAsFile() || ! before.existsAsFile() ? now : before;
+}
 juce::Result Processor::saveDefaultPatch()
 {
-    const auto f = defaultPatchFile(); if (auto r = f.getParentDirectory().createDirectory(); r.failed()) return r;
+    const auto f = defaultPatchFile (true); if (auto r = f.getParentDirectory().createDirectory(); r.failed()) return r;
     auto xml = saveTree (Kind::Patch).createXml(); return xml != nullptr && xml->writeTo (f) ? juce::Result::ok() : juce::Result::fail ("Could not write to " + f.getParentDirectory().getFullPathName());
 }
 void Processor::markClean()
@@ -698,12 +726,12 @@ juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
     juce::ValueTree tree ("HypertranceSynth");
     if (kind == Kind::FxUnit && unit.containsChar ('@'))         // written under the effect's own names, so it loads into any unit
     {
-        tree.setProperty ("version", 1, nullptr);
+        tree.setProperty ("version", kStateVersion, nullptr);
         const int u = unit.fromFirstOccurrenceOf ("@", false, false).getIntValue(); juce::ValueTree params ("Params"); const auto& t = fxType (fxIn (u));
         for (int c = 0; c < (int) t.controls.size(); ++c) params.setProperty (juce::String (t.prefix) + t.controls[(size_t) c].id, fxValue (u, c), nullptr);
         tree.appendChild (params, nullptr); return tree;
     }
-    tree.setProperty ("version", 1, nullptr);
+    tree.setProperty ("version", kStateVersion, nullptr);
     auto shapeTree = [this] (int i) { juce::ValueTree t ("LfoShape"); t.setProperty ("lfo", i, nullptr); t.setProperty ("name", shapes[(size_t) i].name, nullptr); t.setProperty ("points", shapes[(size_t) i].toString(), nullptr); return t; };
     if (kind == Kind::Shape) { tree.appendChild (shapeTree (juce::jlimit (0, 2, unit.getIntValue() - 1)), nullptr); return tree; }
 
@@ -822,17 +850,29 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
                 }
             }
 
+    // Files from before version 12 know nothing of the controls that effects have gained since. In a unit with a foreign effect
+    // the place of such a control held a filler, so there it starts from the effect's own default.
+    const bool older = tree.hasProperty ("version") && (int) tree["version"] < 2;
+    auto gained = [&] (const juce::String& id) -> std::optional<float>
+    {
+        if (! older || id.length() < 7 || ! id.startsWith ("fx_") || id[4] != '_' || id[5] != 'c') return {};
+        const int u = kDefaultFxOrder[(size_t) juce::jlimit (0, kNumFx - 1, (int) id[3] - 'a')], c = id.substring (6).getIntValue() - 1, held = (int) params.getProperty (id.substring (0, 5) + "type", u + 1) - 1;
+        if (held < 0 || held == u) return {};
+        const auto& list = fxType (held).controls; return c < (int) list.size() && list[(size_t) c].version >= 6 ? std::optional<float> (list[(size_t) c].to01 (list[(size_t) c].def)) : std::nullopt;
+    };
     for (auto* p : getParameters())
         if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p))
             if (inScope (kind, q->paramID, unit) && ! (kind == Kind::Patch && prefs->bendLock.load() != 0 && (q->paramID == "bend" || q->paramID == "bend_down")))
             {
                 const auto* v = params.getPropertyPointer (q->paramID);
-                const float target = v != nullptr ? q->convertTo0to1 ((float) *v) : q->paramID == "seq_retrig" ? 0.0f : q->getDefaultValue();      // projects from before version 10 go on as they were made
+                const auto fresh = gained (q->paramID);
+                const float target = fresh ? *fresh : v != nullptr ? q->convertTo0to1 ((float) *v) : q->paramID == "seq_retrig" ? 0.0f : q->getDefaultValue();      // projects from before version 10 go on as they were made
                 if (! juce::approximatelyEqual (target, q->getValue())) q->setValueNotifyingHost (target);
             }
 
     if (kind == Kind::Session || kind == Kind::Seq)
     {
+        ++patternLoads;
         const auto t = tree.getChildWithName ("Pattern");
         for (int l = 0; l < kNumLanes; ++l)
         {
@@ -872,7 +912,8 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
         for (int i = 0; i < memory.getNumProperties(); ++i)
         {
             const auto name = memory.getPropertyName (i).toString(); const auto cells = juce::StringArray::fromTokens (memory[memory.getPropertyName (i)].toString(), " ", {}); std::array<float, kFxControls> v {};
-            for (int c = 0; c < kFxControls; ++c) v[(size_t) c] = juce::jlimit (0.0f, 1.0f, cells[c].getFloatValue());
+            const auto& list = fxType (name.fromLastOccurrenceOf ("_", false, false).getIntValue()).controls;
+            for (int c = 0; c < kFxControls; ++c) { const auto* q = c < (int) list.size() ? &list[(size_t) c] : nullptr; v[(size_t) c] = q != nullptr && (c >= cells.size() || (older && q->version >= 6)) ? q->to01 (q->def) : c < cells.size() ? juce::jlimit (0.0f, 1.0f, cells[c].getFloatValue()) : 0.5f; }
             fxMemory[{ name.substring (1).getIntValue(), name.fromLastOccurrenceOf ("_", false, false).getIntValue() }] = v;
         }
     }
@@ -998,7 +1039,7 @@ void Processor::randomise (Kind kind)
     if (kind == Kind::Seq)
     {
         static const int steps[] = { 0, 0, 0, 0, 3, 5, 7, 7, 10, 12, -5, -12, 2 };
-        if (value ("seq_mode") < 0.5f) set ("seq_mode", 1);
+        ++patternLoads; if (value ("seq_mode") < 0.5f) set ("seq_mode", 1);
         const float density = between (0.55f, 0.95f);
         for (int s = 0; s < kMaxSteps; ++s)
         {

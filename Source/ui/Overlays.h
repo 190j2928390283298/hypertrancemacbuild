@@ -4,7 +4,7 @@
 
 namespace ht
 {
-class Browser : public juce::Component, private juce::ListBoxModel, private juce::Timer
+class Browser : public juce::Component, public juce::FileDragAndDropTarget, private juce::ListBoxModel, private juce::Timer
 {
 public:
     Browser (Ui&, Kind, const juce::String& unit, std::function<void()> close);
@@ -12,6 +12,11 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    // Preset files from outside, in the present format or an older one, are copied into the library
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray& f, int, int) override { importFiles (f); }
+    void importFiles (const juce::StringArray&);
+    juce::String message() const { return status; }
     // For tests
     juce::ListBox& rows() { return list; }
     const std::vector<PresetInfo>& listed() const { return shown; }
@@ -50,7 +55,8 @@ private:
     juce::TextEditor search, name, categoryBox, tags;
     juce::ListBox list { "Presets", this };
     juce::Viewport side; juce::Component sideList; juce::OwnedArray<Category> categoryButtons;
-    Action save, rename, remove, pattern, folder, done, newCategory;
+    Action save, rename, remove, pattern, bring, folder, done, newCategory;
+    std::unique_ptr<juce::FileChooser> chooser;
     juce::ToggleButton withSequence { "With its MIDI sequence" };
     std::unique_ptr<juce::TextEditor> box;                  // a name being changed in place
     int held = -1; juce::Point<float> hand; Landing target; bool real = false;       // real: a mouse button is down, so its release cannot be missed
@@ -66,6 +72,8 @@ private:
     void categoryMenu (Category&, const juce::MouseEvent&);
     void renamePreset (int row);
     void deletePreset (int row);
+    void exportPreset (int row);
+    void chooseFiles();
     void nameCategory (const juce::String& old);           // empty: a new one
     void deleteCategory (const juce::String&);
     void writeIn (juce::Rectangle<int> area, const juce::String& text, std::function<juce::Result (const juce::String&)>);

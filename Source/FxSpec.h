@@ -2,8 +2,8 @@
 //
 // The rack has ten units, A to J. Each can hold any effect. A unit starts out with the effect it always held in
 // versions 1 to 7 (its "home" effect) and then uses that effect's own parameters (fx_dist_drive and so on), so older
-// projects, presets and automation keep working. With any other effect it uses its twelve general controls
-// (fx_a_c1 to fx_a_c12), which run 0..1 and take their meaning from this table.
+// projects, presets and automation keep working. With any other effect it uses its twenty general controls
+// (fx_a_c1 to fx_a_c20), which run 0..1 and take their meaning from this table.
 #pragma once
 #include <juce_core/juce_core.h>
 #include <array>
@@ -11,7 +11,7 @@
 
 namespace ht
 {
-constexpr int kNumFx = 10, kFxControls = 12;
+constexpr int kNumFx = 10, kFxControls = 20, kFirstFxControls = 12;       // the first twelve general controls existed in version 8
 enum FxId { fxDist, fxEq, fxFilter, fxChorus, fxFlanger, fxPhaser, fxDelay, fxReverb, fxComp, fxWiden, fxEmpty };
 
 using FxOrder = std::array<int, kNumFx>;                 // which unit comes first, second and so on. A unit is named by its home effect
@@ -71,7 +71,7 @@ inline const DistInfo& distInfo (int type)
         { "Asymmetric",  "Clipping", { "Balance", nullptr, nullptr }, { .7f, .5f, .5f }, "Clips one side hard and the other softly. Balance chooses which. Hollow and brassy.", true, true },
         { "Half-wave",   "Rectify",  { "Blend", nullptr, nullptr }, { .8f, .5f, .5f }, "Removes the lower half of the wave. Raw and nasal.", false, true },
         { "Full-wave",   "Rectify",  { "Blend", nullptr, nullptr }, { .8f, .5f, .5f }, "Flips the lower half up, which doubles the pitch. Octave-up aggression.", false, true },
-        { "Harmonics",   "Shaping",  { "Harmonic", "Spread", nullptr }, { .30f, .25f, .5f }, "Adds chosen harmonics with a polynomial curve. Harmonic picks which; Spread adds its neighbours.", false, false },
+        { "Harmonics",   "Shaping",  { "Harmonic", "Spread", nullptr }, { .30f, .25f, .5f }, "Adds chosen harmonics with a polynomial curve. Harmonic picks which; Spread adds its neighbors.", false, false },
         { "Bitcrush",    "Digital",  { "Bits", "Dither", nullptr }, { .30f, 0, .5f }, "Lowers the resolution. Steps you can hear, down to a single bit.", false, false },
         { "Rate reduce", "Digital",  { "Rate", "Jitter", nullptr }, { .45f, 0, .5f }, "Lowers the sample rate without filtering, so harmonics fold back as metallic tones.", false, false },
         { "Multiband",   "Heavy",    { "Low", "Mid", "High" }, { .35f, .7f, .55f }, "Splits the sound at 180 Hz and 2.2 kHz and distorts each part on its own. The bass stays solid.", false, false },
@@ -106,10 +106,15 @@ inline const FxType& fxType (int id)
             { "sync", "Sync", "Sync", B, 0, 1, 1, 0, {}, 1 }, { "time", "Time ms", "Time", F, 1, 2000, 350, 350, {}, 1 }, { "div", "Division", "", M, 0, 10, 7, 0, choices::divisions(), 1 }, { "fb", "Feedback", "Feedback", F, 0, 0.95f, 0.4f, 0, {}, 1 },
             { "tone", "Tone", "Tone", F, 0, 1, 0.6f, 0, {}, 1 }, { "pp", "Ping-pong", "Ping-pong", B, 0, 1, 1, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 0.3f, 0, {}, 1 } } },
         { "fx_rev_", "Reverb", "Reverb", 0, 3, {
-            { "size", "Size", "Size", F, 0, 1, 0.6f, 0, {}, 1 }, { "decay", "Decay", "Decay", F, 0.2f, 15, 2.5f, 2.5f, {}, 1 }, { "damp", "Damping", "Damping", F, 0, 1, 0.4f, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 0.25f, 0, {}, 1 } } },
+            { "size", "Size", "Size", F, 0, 1, 0.6f, 0, {}, 1 }, { "decay", "Decay", "Decay", F, 0.2f, 15, 2.5f, 2.5f, {}, 1 }, { "damp", "Damping", "Damping", F, 0, 1, 0.4f, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 0.25f, 0, {}, 1 },
+            { "lg", "EQ low", "EQ low", F, -18, 18, 0, 0, {}, 6 }, { "mg", "EQ mid", "EQ mid", F, -18, 18, 0, 0, {}, 6 }, { "hg", "EQ high", "EQ high", F, -18, 18, 0, 0, {}, 6 } } },
         { "fx_cmp_", "Compressor", "Compressor", 0, 5, {
             { "thr", "Threshold", "Threshold", F, -48, 0, -18, 0, {}, 1 }, { "ratio", "Ratio", "Ratio", F, 1, 20, 4, 4, {}, 1 }, { "att", "Attack ms", "Attack", F, 0.1f, 100, 8, 10, {}, 1 }, { "rel", "Release ms", "Release", F, 10, 1000, 120, 150, {}, 1 },
-            { "gain", "Makeup", "Makeup", F, 0, 24, 3, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 1, 0, {}, 1 } } },
+            { "gain", "Makeup", "Makeup", F, 0, 24, 3, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 1, 0, {}, 1 },
+            { "mode", "Mode", "", M, 0, 2, 0, 0, { "Classic", "Multiband", "OTT" }, 6 }, { "depth", "Depth", "Depth", F, 0, 1, 0.5f, 0, {}, 6 }, { "up", "Upward", "Upward", F, 0, 1, 1, 0, {}, 6 }, { "down", "Downward", "Downward", F, 0, 1, 1, 0, {}, 6 },
+            { "lx", "Low crossover", "Low split", F, 40, 800, 120, 160, {}, 6 }, { "hx", "High crossover", "High split", F, 1000, 10000, 2500, 3000, {}, 6 },
+            { "la", "Low amount", "Low comp", F, 0, 1, 1, 0, {}, 6 }, { "ma", "Mid amount", "Mid comp", F, 0, 1, 1, 0, {}, 6 }, { "ha", "High amount", "High comp", F, 0, 1, 1, 0, {}, 6 },
+            { "lg", "Low gain", "Low", F, -18, 18, 0, 0, {}, 6 }, { "mg", "Mid gain", "Mid", F, -18, 18, 0, 0, {}, 6 }, { "hg", "High gain", "High", F, -18, 18, 0, 0, {}, 6 }, { "out", "Output", "Output", F, -24, 24, 0, 0, {}, 6 } } },
         { "fx_wid_", "Widener", "Widener", 0, 2, {
             { "width", "Width", "Width", F, 0, 2, 1.4f, 0, {}, 1 }, { "haas", "Haas ms", "Haas", F, 0, 20, 0, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 1, 0, {}, 1 } } },
         { "fx_none_", "Empty", "Empty", -1, -1, {} },
@@ -118,6 +123,8 @@ inline const FxType& fxType (int id)
 }
 inline juce::StringArray fxNames() { juce::StringArray n; for (int i = 0; i <= fxEmpty; ++i) n.add (fxType (i).name); return n; }
 inline int fxTypeForPrefix (const juce::String& prefix) { for (int i = 0; i < kNumFx; ++i) if (prefix == fxType (i).prefix) return i; return -1; }
+
+enum CompMode { cmClassic, cmMultiband, cmOtt };
 
 // How a value reads on a knob. The three character controls of the distortion depend on its type.
 inline juce::String distExtraText (int type, int which, float v)

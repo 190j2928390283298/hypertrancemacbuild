@@ -21,18 +21,19 @@ Browser::Browser (Ui& u, Kind k, const juce::String& un, std::function<void()> f
       {
           if (const auto* s = selected()) { const auto r = ui.bank.rename (kind, *s, name.getText(), unit); refresh(); say (r, "Renamed."); }
       }),
-      remove ("Delete", "Move the selected user preset to the bin.", [this]
+      remove ("Delete", "Move the selected user preset to the trash.", [this]
       {
           const auto* s = selected();
           if (s == nullptr) return;
           if (! confirmDelete) { confirmDelete = true; remove.setButtonText ("Confirm delete"); return; }
-          const bool ok = ui.bank.remove (kind, *s, unit);
-          refresh(); say (ok ? juce::Result::ok() : juce::Result::fail ("Could not delete that file."), "Deleted.");
+          const bool older = ui.bank.hasOlderCopy (kind, *s, unit), ok = ui.bank.remove (kind, *s, unit);
+          refresh(); say (ok ? juce::Result::ok() : juce::Result::fail ("Could not delete that file."), older ? "Deleted. Your original from an earlier version is still there and is in the list again." : "Deleted.");
       }),
       pattern ("Restore its sequence", "Load the sequence of this sound again, as it was saved. Undo brings your changes back.", [this]
       {
           if (const auto* s = selected()) say (ui.bank.loadPattern (*s) ? juce::Result::ok() : juce::Result::fail ("That sequence could not be loaded."), "Sequence loaded. Hold a key to play it.");
       }),
+      bring ("Import...", "Copy preset files from anywhere into your library. Reads .hrt files and the formats of earlier versions. You can also drop them on this window.", [this] { chooseFiles(); }),
       folder ("Open folder", "Show your preset files, for backing up or sharing.", [this] { auto f = PresetBank::folder (kind, unit); f.createDirectory(); f.revealToUser(); }),
       done ("Done", "Close the browser and keep this preset.", [this] { close(); }),
       newCategory ("+ New category", "Make a category of your own. Drag presets onto it to fill it.", [this] { nameCategory ({}); })
@@ -45,7 +46,7 @@ Browser::Browser (Ui& u, Kind k, const juce::String& un, std::function<void()> f
     if (kind == Kind::Patch) { name.setText (ui.proc.presetName, false); name.applyColourToAllText (theme::hot, false); }
     list.setRowHeight (18); list.getViewport()->setScrollBarThickness (14);
     addAndMakeVisible (list); list.addMouseListener (&watch, true);
-    for (auto* b : { &save, &rename, &remove, &folder, &done, &newCategory }) addAndMakeVisible (b);
+    for (auto* b : { &save, &rename, &remove, &bring, &folder, &done, &newCategory }) addAndMakeVisible (b);
     side.setViewedComponent (&sideList, false); side.setScrollBarsShown (true, false); side.setScrollBarThickness (10); addAndMakeVisible (side);
     withSequence.setTooltip ("Ticked, the pattern in the sequencer is stored in the preset and loads with it."); withSequence.setMouseClickGrabsKeyboardFocus (false); withSequence.setWantsKeyboardFocus (false);
     if (kind == Kind::Patch) { addAndMakeVisible (withSequence); const bool any = ! ui.proc.sequenceEmpty(); withSequence.setToggleState (any, juce::dontSendNotification); withSequence.setEnabled (any); if (! any) withSequence.setTooltip ("There are no notes in the sequencer."); }
@@ -63,7 +64,8 @@ void Browser::refresh()
     for (const auto& k : categories)
     {
         const bool mine = categories.indexOf (k) > 2 && ! PresetBank::isFactoryCategory (kind, k, unit);
-        auto* b = categoryButtons.add (new Category (*this, k, k.fromLastOccurrenceOf ("/", false, false), mine));
+        auto* b = categoryButtons.add (new Category (*this, k, k == "Favourites" ? juce::String ("Favorites") : k.fromLastOccurrenceOf ("/", false, false), mine)        // its name in the files stays as it always was
+       );
         b->onClick = [this, k] { closeBox(); category = k; filter(); };
         b->setTooltip (mine ? "A category of your own. Drop presets here, or right-click to rename or delete it." : categories.indexOf (k) > 2 ? "Drop presets here to move them." : juce::String());
         sideList.addAndMakeVisible (b);
@@ -115,7 +117,8 @@ void Browser::selectedRowsChanged (int)
 void Browser::take()
 {
     const auto* s = selected(); if (s == nullptr) return;
-    ui.bank.load (kind, *s, unit); if (kind == Kind::Core) ui.proc.setValue ("core_on", 1); if (kind == Kind::Sampler) ui.proc.setValue ("smp_on", 1);
+    if (! ui.bank.load (kind, *s, unit)) { say (juce::Result::fail (ui.bank.trouble.isNotEmpty() ? ui.bank.trouble : juce::String ("That preset could not be read.")), {}); return; }
+    if (kind == Kind::Core) ui.proc.setValue ("core_on", 1); if (kind == Kind::Sampler) ui.proc.setValue ("smp_on", 1);
     if (kind == Kind::Patch) { const bool any = ! ui.proc.sequenceEmpty(); withSequence.setEnabled (any); withSequence.setToggleState (any, juce::dontSendNotification); pattern.setVisible (ui.bank.hasPattern (*s)); }
     name.setText (s->name, false); categoryBox.setText (s->category, false); tags.setText (s->tags.joinIntoString (", "), false);
     status = {}; repaint();
@@ -159,12 +162,13 @@ juce::PopupMenu Browser::presetMenu (int row)
     auto find = [safe, key = p.key()] { if (safe != nullptr) for (int i = 0; i < (int) safe->shown.size(); ++i) if (safe->shown[(size_t) i].key() == key) return i; return -1; };
     m.addSectionHeader (p.name + (p.isFactory() ? "  (factory)" : ""));
     m.addItem ("Rename...", ! p.isFactory(), false, [safe, find] { if (const int i = find(); i >= 0) safe->renamePreset (i); });
+    m.addItem ("Export a copy...", ! p.isFactory(), false, [safe, find] { if (const int i = find(); i >= 0) safe->exportPreset (i); });
     m.addItem ("Delete...", ! p.isFactory(), false, [safe, find] { if (const int i = find(); i >= 0) safe->deletePreset (i); });
     m.addSeparator();
     for (const auto& k : categories) if (k != "All" && k != "Favourites" && k != "User") to.addItem (k.replace ("/", " > "), true, k == p.category, [safe, p, k] { if (safe != nullptr) { const auto r = safe->ui.bank.move (safe->kind, p, k, safe->unit); safe->refresh(); safe->say (r, "Moved " + p.name + " to " + k + "."); } });
     m.addSubMenu ("Move to", to);
     if (p.category != p.home) m.addItem ("Move back to " + p.home, [safe, p] { if (safe != nullptr) { const auto r = safe->ui.bank.move (safe->kind, p, p.home, safe->unit); safe->refresh(); safe->say (r, "Moved back."); } });
-    m.addItem (ui.bank.isFavourite (kind, p.name) ? "Remove from favourites" : "Add to favourites", [safe, p] { if (safe != nullptr) { safe->ui.bank.toggleFavourite (safe->kind, p.name); safe->filter(); } });
+    m.addItem (ui.bank.isFavourite (kind, p.name) ? "Remove from favorites" : "Add to favorites", [safe, p] { if (safe != nullptr) { safe->ui.bank.toggleFavourite (safe->kind, p.name); safe->filter(); } });
     return m;
 }
 void Browser::categoryMenu (Category& b, const juce::MouseEvent& e)
@@ -191,10 +195,42 @@ void Browser::renamePreset (int row)
     const auto p = shown[(size_t) row]; if (p.isFactory()) return;
     list.scrollToEnsureRowIsOnscreen (row); writeIn (rowBounds (row).withTrimmedLeft (52).withWidth (200), p.name, [this, p] (const juce::String& n) { const auto r = ui.bank.rename (kind, p, n, unit); if (r.wasOk()) { refresh(); say (r, "Renamed to " + n + "."); } return r; });
 }
+void Browser::exportPreset (int row)
+{
+    const auto p = shown[(size_t) row]; if (p.isFactory()) return;
+    chooser = std::make_unique<juce::FileChooser> ("Export a copy", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (p.name + PresetBank::extension (kind)), "*" + PresetBank::extension (kind)); using F = juce::FileBrowserComponent;
+    chooser->launchAsync (F::saveMode | F::canSelectFiles | F::warnAboutOverwriting, [safe = juce::Component::SafePointer<Browser> (this), p] (const juce::FileChooser& c)
+    {
+        auto to = c.getResult(); if (safe == nullptr || to == juce::File()) return; to = to.withFileExtension (PresetBank::extension (safe->kind));
+        const auto r = safe->ui.bank.sendOut (safe->kind, p, to); safe->say (r, "Exported " + to.getFileName() + ".");
+    });
+}
+void Browser::chooseFiles()
+{
+    juce::StringArray all_ { "*" + PresetBank::extension (kind) }; for (int k = 0; k <= (int) Kind::Shape; ++k) if (k != (int) Kind::Session) all_.addIfNotAlreadyThere ("*" + PresetBank::oldExtension ((Kind) k));
+    chooser = std::make_unique<juce::FileChooser> ("Import presets", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), all_.joinIntoString (";")); using F = juce::FileBrowserComponent;
+    chooser->launchAsync (F::openMode | F::canSelectFiles | F::canSelectMultipleItems, [safe = juce::Component::SafePointer<Browser> (this)] (const juce::FileChooser& c) { juce::StringArray paths; for (const auto& f : c.getResults()) paths.add (f.getFullPathName()); if (safe != nullptr && ! paths.isEmpty()) safe->importFiles (paths); });
+}
+bool Browser::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (const auto& f : files) { if (juce::File (f).hasFileExtension (PresetBank::extension (kind))) return true; for (int k = 0; k <= (int) Kind::Shape; ++k) if (juce::File (f).hasFileExtension (PresetBank::oldExtension ((Kind) k))) return true; } return false;
+}
+void Browser::importFiles (const juce::StringArray& files)
+{
+    int here = 0, elsewhere = 0; juce::String last, problem;
+    for (const auto& path : files)
+    {
+        juce::String n; Kind what = kind; const auto r = ui.bank.bringIn (juce::File (path), n, what);
+        if (r.failed()) problem = juce::File (path).getFileName() + ": " + r.getErrorMessage(); else if (what == kind) { ++here; last = n; } else ++elsewhere;
+    }
+    refresh(); if (here > 0) { category = "User"; filter(); }
+    if (problem.isNotEmpty()) { say (juce::Result::fail (problem), {}); return; }
+    juce::String t; if (here > 0) t << "Imported " << (here == 1 ? last : juce::String (here) + " presets") << ". "; if (elsewhere > 0) t << elsewhere << (elsewhere == 1 ? " preset of another kind went" : " presets of other kinds went") << " to its own list."; say (juce::Result::ok(), t.trim());
+}
 void Browser::deletePreset (int row)
 {
     const auto p = shown[(size_t) row]; if (p.isFactory()) return;
-    ui.confirm ("Delete this preset?", p.name + " will go to your computer's bin.", "Delete", [safe = juce::Component::SafePointer<Browser> (this), p] { if (safe == nullptr) return; const bool ok = safe->ui.bank.remove (safe->kind, p, safe->unit); safe->refresh(); safe->say (ok ? juce::Result::ok() : juce::Result::fail ("Could not delete that file."), "Deleted " + p.name + "."); });
+    ui.confirm ("Delete this preset?", p.name + " will go to your computer's trash.", "Delete", [safe = juce::Component::SafePointer<Browser> (this), p] { if (safe == nullptr) return; const bool ok = safe->ui.bank.remove (safe->kind, p, safe->unit); safe->refresh(); safe->say (ok ? juce::Result::ok() : juce::Result::fail ("Could not delete that file."), "Deleted " + p.name + "."); });
 }
 void Browser::nameCategory (const juce::String& old)
 {
@@ -224,7 +260,7 @@ Browser::Landing Browser::landingAt (juce::Point<float> p) const
             if (! getLocalArea (b, b->getLocalBounds()).toFloat().contains (p)) continue;
             const auto id = b->getComponentID(); l.what = Landing::category; l.id = id;
             if (id == "All") l.message = "Everything is in All already";
-            else if (id == "Favourites") { l.allowed = ! ui.bank.isFavourite (kind, mine.name); l.message = l.allowed ? "Add to favourites" : "Already a favourite"; }
+            else if (id == "Favourites") { l.allowed = ! ui.bank.isFavourite (kind, mine.name); l.message = l.allowed ? "Add to favorites" : "Already a favorite"; }
             else if (id == "User" && mine.isFactory()) l.message = "User is for your own presets";
             else { l.allowed = mine.category != id; l.message = l.allowed ? "Move to " + b->getButtonText() : "It is here already"; }
         }
@@ -259,7 +295,7 @@ void Browser::drop()
     const auto p = shown[(size_t) from];
     if (l.what == Landing::category)
     {
-        if (l.id == "Favourites") { ui.bank.toggleFavourite (kind, p.name); filter(); say (juce::Result::ok(), p.name + " is a favourite."); return; }
+        if (l.id == "Favourites") { ui.bank.toggleFavourite (kind, p.name); filter(); say (juce::Result::ok(), p.name + " is a favorite."); return; }
         const auto r = ui.bank.move (kind, p, l.id, unit); refresh(); say (r, "Moved " + p.name + " to " + l.id.fromLastOccurrenceOf ("/", false, false) + "."); return;
     }
     juce::StringArray keys; for (const auto& q : shown) keys.add (q.key());
@@ -324,7 +360,7 @@ void Browser::paint (juce::Graphics& g)
     const char* titles[] = { "Patches", "Oscillator presets", "Effects chains", "Patterns", "Effect presets", "", "Engine Core presets", "Sampler presets", "LFO shapes" };
     panel (g, r, titles[(int) kind]);
     lcd (g, list.getBounds().toFloat().expanded (3));
-    if (shown.empty()) drawText (g, categories.indexOf (category) > 2 && search.isEmpty() ? "This category is empty. Drag presets onto its name to move them here." : category == "Favourites" ? "No favourites yet. Click a star to add one." : category == "User" ? "Nothing saved yet. Name your sound on the right and press Save." : "Nothing matches that search.",
+    if (shown.empty()) drawText (g, categories.indexOf (category) > 2 && search.isEmpty() ? "This category is empty. Drag presets onto its name to move them here." : category == "Favourites" ? "No favorites yet. Click a star to add one." : category == "User" ? "Nothing saved yet. Name your sound on the right and press Save." : "Nothing matches that search.",
                                  list.getBounds().toFloat(), 10, read, juce::Justification::centred, true);
     const float x = (float) name.getX();
     drawText (g, "Save current settings", { x, (float) name.getY() - 22, 232, 18 }, 10, ink, juce::Justification::centredLeft, true);
@@ -351,7 +387,7 @@ void Browser::resized()
     const int more = kind == Kind::Patch ? 24 : 0; withSequence.setBounds (x + 2, y0 + 116, 228, 18);
     rename.setBounds (x, y0 + 114 + more, 115, 22); remove.setBounds (x + 117, y0 + 114 + more, 115, 22);
     pattern.setBounds (x, right.getBottom() - 52, 232, 24);
-    folder.setBounds (x, right.getBottom() - 24, 232, 24);
+    bring.setBounds (x, right.getBottom() - 24, 115, 24); folder.setBounds (x + 117, right.getBottom() - 24, 115, 24);
 }
 
 // ----------------------------------------------------------- Table editor
@@ -405,7 +441,7 @@ TableEditor::TableEditor (Ui& u, int o, std::function<void()> fn) : ui (u), osc 
         std::vector<float> s (d, d + N);
         for (int i = 0; i < N; ++i) { float t = 0; for (int k = -12; k <= 12; ++k) t += s[(size_t) ((i + k + N) % N)]; d[i] = t / 25.0f; }
     }); });
-    add ("Normalise", "Raise this frame to full level.", [this] { eachSample ([] (float* d) { float m = 1.0e-6f; for (int i = 0; i < N; ++i) m = juce::jmax (m, std::abs (d[i])); for (int i = 0; i < N; ++i) d[i] /= m; }); });
+    add ("Normalize", "Raise this frame to full level.", [this] { eachSample ([] (float* d) { float m = 1.0e-6f; for (int i = 0; i < N; ++i) m = juce::jmax (m, std::abs (d[i])); for (int i = 0; i < N; ++i) d[i] /= m; }); });
     add ("Sine", "Start this frame again from a sine.", [this] { eachSample ([] (float* d) { for (int i = 0; i < N; ++i) d[i] = std::sin (juce::MathConstants<float>::twoPi * (float) i / N); }); });
     add ("Done", "Close the editor.", [this] { close(); });
     setWantsKeyboardFocus (true);

@@ -70,6 +70,7 @@ public:
     virtual void reset() = 0;
     virtual void process (float* l, float* r, int n, const float* c, double bpm, int maxOver) = 0;      // c: control values in real units, see FxSpec.h
     virtual float gainReduction() const { return 0; }
+    virtual float bandGain (int) const { return 0; }       // in dB, of a compressor that works in bands
     const int type;
     static std::unique_ptr<FxUnit> make (int fxId, float sampleRate);
 };
@@ -111,6 +112,7 @@ public:
 
     void install (int unit, int fxId);                     // message thread: puts an effect in a unit, if it is not there already
     void clean();                                          // message thread: deletes effects that have been swapped out
+    float bandGain (int unit, int band) const { return bands[(size_t) unit][(size_t) band].load (std::memory_order_relaxed); }
     float gainReduction (int unit) const { return reduction[(size_t) unit].load (std::memory_order_relaxed); }
     std::atomic<int> maxOversampling { 3 };                // 0..3: no effect goes above 1x, 2x, 4x, 8x
 
@@ -128,6 +130,7 @@ private:
     std::vector<std::unique_ptr<FxUnit>> retired;          // guarded by the lock; its capacity is reserved, so the audio thread never allocates
     juce::SpinLock lock;
     std::array<std::atomic<float>, kNumFx> reduction {};
+    std::array<std::array<std::atomic<float>, 3>, kNumFx> bands {};
     FxOrder current = kDefaultFxOrder;
     float swapGain = 1;
     void readControls (int unit, const Patch&, const float* mods, float glide);

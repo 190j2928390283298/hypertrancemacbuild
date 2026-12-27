@@ -19,6 +19,8 @@ namespace ht
 // project file. FxUnit covers one effect, chosen by its prefix. When it is not in its home unit, the unit's number
 // follows after an @, as in "fx_dly_@0". Core is Engine Core.
 // Sampler is the sampler with its samples. Shape is one drawn LFO shape; the unit is the number of the LFO, "1" to "3".
+// The layout of what is saved, in projects and presets. 1: up to version 11 of the synth. 2: effects units with twenty controls, .hrt files
+constexpr int kStateVersion = 2;
 enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core, Sampler, Shape };
 
 // Where the pattern in the sequencer comes from. A sequence saved with a sound belongs to it: loading the sound brings it,
@@ -94,6 +96,7 @@ public:
     void markSequenceClean (const juce::String& name, SequenceFrom);
     void setSequenceOwned (bool b)                        { sequence.owned = b; }
     void clearSequence();
+    int patternLoads = 0;                                 // counts patterns that were loaded, as opposed to edited, undone or redone
     void renameSequence (const juce::String& n)           { sequence.name = n; }
     void audition (int note, float vel);                  // sounds one note until endAudition(), beside whatever plays
     void endAudition();
@@ -104,6 +107,8 @@ public:
     int fxIn (int unit) const;                            // FxId, or fxEmpty
     void setFx (int unit, int fxId);                      // one undo step. Settings are remembered per unit and effect, so changing back restores them
     void setDistortionType (int unit, int type);          // also gives the type's own controls their defaults
+    void setCompressorMode (int unit, int mode);          // CompMode
+    juce::String destName (int dest) const;               // of a target of the router, as it is at the moment: "EQ low", "Reverb mix (C)"
     juce::String fxId (int unit, int control) const;      // parameter that currently holds this control
     juce::String fxOnId (int unit) const;
     juce::String fxPresetUnit (int unit) const;           // for Kind::FxUnit
@@ -117,7 +122,7 @@ public:
     static juce::Result readScala (const juce::String& text, Tuning&);
 
     // --- What Init and new instances start from
-    static juce::File defaultPatchFile();
+    static juce::File defaultPatchFile (bool toWrite = false);
     juce::Result saveDefaultPatch();
     bool modified() const;                                // has the sound changed since it was loaded or saved?
     void markClean();
@@ -176,6 +181,7 @@ public:
     float pitchBend() const                               { const int v = wheelBend.load(); return v >= 0 ? (float) (v - 8192) / 8192.0f : engine.pitchBend(); }        // -1..1: a move still on its way counts
     int currentStep() const                               { return sequencer.currentStep(); }
     float gainReduction (int unit) const                  { return fx.gainReduction (unit); }
+    float bandGain (int unit, int band) const             { return fx.bandGain (unit, band); }       // in dB, up or down
     const EngineCore& engineCore() const                  { return core; }
     double cpuLoad() const                                { return loadMeter.getLoadAsProportion(); }
     double hostBpm() const                                { return bpmForUi.load(); }
