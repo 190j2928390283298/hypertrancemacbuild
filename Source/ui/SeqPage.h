@@ -76,7 +76,7 @@ private:
     int stepAt (float x) const;
     int noteFor (float y) const                           { return juce::jlimit (kNoteLow, kNoteHigh, top - (int) std::floor ((y - lane (laneNote).getY()) / kRowHeight)); }
     void edit (juce::Point<float>);
-    void begin()                                          { if (! std::exchange (begun, true)) ui.proc.beginEdit(); }
+    void put (int l, int s, float v)                      { ui.proc.editPattern (l, s, v, begun); }      // every change to the pattern goes through here
     void hear (int step);                                 // the note of a step, once for each pitch
     void quiet()                                          { if (std::exchange (heard, -1) >= 0) ui.proc.endAudition(); }
     void erase (juce::Point<float> from, juce::Point<float> to);
@@ -105,8 +105,9 @@ public:
 private:
     Ui& ui;
     int steps = 0, playing = -1, mode = 0, root = 60, dragLane = -1, dragStep = -1, hoverLane = -1, hoverStep = -1, first = 0;
-    float dragStart = 0; int heard = -1, grabRow = -1; bool wiping = false;      // grabRow: first row when the middle button took hold of the list
+    float dragStart = 0; int heard = -1, grabRow = -1; bool wiping = false, begun = false;      // grabRow: first row when the middle button took hold of the list
     bool live() const { return ui.proc.value ("seq_mode") > 0.5f; }
+    void put (int l, int s, float v) { ui.proc.editPattern (l, s, v, begun); }
     void hear();
     void quiet() { if (std::exchange (heard, -1) >= 0) ui.proc.endAudition(); }
     Roll roll { [this] (int row) { scrollTo (row); } };

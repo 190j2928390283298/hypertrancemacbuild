@@ -108,7 +108,7 @@ public:
 private:
     Ui& ui;
     theme::Backdrop backdrop; motion::Cells lights { *this, [this] (int) { repaint(); } };
-    Toggle on; Segments mode; SampleMenu menu; PlayButton play; Action presets, edit; TrackSwitch track;
+    Toggle on; Segments mode; SampleMenu menu; PlayButton play; Action presets, edit; TrackSwitch track; RouteSwitch way;
     SampleDisplay screen;
     std::map<juce::String, std::unique_ptr<Knob>> knobs; Choice division;
     int shownMode = -1; bool lit = true, synced = false;

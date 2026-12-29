@@ -189,7 +189,7 @@ void Skin::field (juce::Graphics& g, juce::Rectangle<float> r, bool lit) const
     g.setGradientFill ({ cobalt.withAlpha (0.10f), 0, r.getY(), cobalt.withAlpha (lit ? 0.55f : 0.28f), 0, r.getBottom(), false }); g.fillRect (r);
     bevel (g, r, false, 1);
 }
-void Skin::menu (juce::Graphics& g, juce::Rectangle<float> r) const { metal (g, r, gun, gunLo, 1.0f); bevel (g, r, true, 2); }
+void Skin::menu (juce::Graphics& g, juce::Rectangle<float> r) const { g.setColour (juce::Colours::black); g.fillRect (r); r = r.reduced (1); metal (g, r, gun, gunLo, 1.0f); bevel (g, r, true, 2); }
 
 void Skin::ladder (juce::Graphics& g, juce::Rectangle<float> r, float level, bool vertical) const
 {

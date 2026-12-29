@@ -167,12 +167,14 @@ public:
     void openTableEditor (int osc);
     void openLfoEditor (int lfo);
     void openSampleEditor();
+    void openCurveEditor (int unit, int slot);
     juce::Component* panel() { return overlay.get(); }    // the one that is open, or null
     void closeOverlay();
     void setTyping (bool);                                // play notes from the computer keyboard? Off in a host until it is asked for
     void mouseDown (const juce::MouseEvent&) override;    // hears every click in the window
     bool keyPressed (const juce::KeyPress&) override;
     bool keyStateChanged (bool) override;
+    bool undoKey (bool redo);                             // the shortcut was pressed. False: it is none of our business
     void focusGained (FocusChangeType) override                 { focusMoved(); }
     void focusLost (FocusChangeType) override                   { focusMoved(); }
     void focusOfChildComponentChanged (FocusChangeType) override { focusMoved(); }
@@ -215,5 +217,7 @@ private:
     bool writing() const;                                 // is a text box in use?
     void settleKeyboard();                                // nothing here needs the keys any more
     void focusMoved();
+    void parentHierarchyChanged() override { if (undoKeys != nullptr) undoKeys->moved(); }
+    std::unique_ptr<UndoKeys> undoKeys;
 };
 } // namespace ht

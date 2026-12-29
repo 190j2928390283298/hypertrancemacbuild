@@ -25,6 +25,7 @@ OscPage::OscPage (Ui& u) : Ticking (u), ui (u)
         auto& b = bay[i];
         b.display = make<TableDisplay> (u, i);
         b.on = make<Toggle> (u, k + "on", "Oscillator " + juce::String (i + 1)); b.on->getProperties().set ("power", true);
+        b.way = make<RouteSwitch> (u, k + "out", "Oscillator " + juce::String (i + 1), false);
         b.table = make<Choice> (u, k + "table");
         b.edit = make<Action> ("Edit", "Draw, import and export wavetables.", [this, i] { ui.openTableEditor (i); });
         for (int n = 0; n < 12; ++n) b.knobs[n] = make<Knob> (u, k + ids[n], names[n]);
@@ -42,6 +43,7 @@ OscPage::OscPage (Ui& u) : Ticking (u), ui (u)
     sub = make<Knob> (u, "sub_level", "Sub");     noise = make<Knob> (u, "noise_level", "Noise");
     colour = make<Knob> (u, "noise_colour", "Color"); analog = make<Knob> (u, "analog", "Drift");
     sync = make<Toggle> (u, "sync", "Sync");
+    subWay = make<RouteSwitch> (u, "sub_out", "The sub oscillator", true); noiseWay = make<RouteSwitch> (u, "noise_out", "The noise", true);
     subOct = make<Choice> (u, "sub_oct");         subWave = make<Choice> (u, "sub_wave");
     mode = make<Segments> (u, "voice_mode", juce::StringArray { "Poly", "Mono", "Legato" }, false, 1);
     poly = make<Knob> (u, "polyphony", "Voices"); glide = make<Knob> (u, "glide", "Glide");
@@ -104,7 +106,7 @@ void OscPage::tick()
             if (k->dormant != ! (lit || matters)) { k->dormant = ! (lit || matters); k->repaint(); }
             if (std::abs (k->getAlpha() - a) > 0.01f) motion::fade (*k, a);
         }
-        const float a = lit || feeding ? 1.0f : 0.45f; for (juce::Component* c : { (juce::Component*) bay[i].table, (juce::Component*) bay[i].edit }) if (std::abs (c->getAlpha() - a) > 0.01f) motion::fade (*c, a);
+        const float a = lit || feeding ? 1.0f : 0.45f; for (juce::Component* c : { (juce::Component*) bay[i].table, (juce::Component*) bay[i].edit, (juce::Component*) bay[i].way }) if (std::abs (c->getAlpha() - a) > 0.01f) motion::fade (*c, a);
         asleep[i] = lit ? 0.0f : feeding ? 0.6f : 1.0f; lights.aim (i, asleep[i], motion::kLampOff, motion::kLampOn);
     }
     // Each route wears the colour of its source, and a light that runs with it
@@ -129,7 +131,7 @@ void OscPage::resized()
     for (int i = 0; i < 2; ++i)
     {
         const auto w = bayArea (i).toNearestInt();
-        bay[i].on->setBounds (w.getX() + 5, w.getY() + 2, 104, 15);
+        bay[i].on->setBounds (w.getX() + 5, w.getY() + 2, 104, 15); bay[i].way->setBounds (w.getX() + (i == 0 ? 218 : 300), w.getY() + 3, 80, 13);
         auto r = w.withTrimmedTop (17).reduced (6, 3);
         auto left = r.removeFromLeft (138);
         auto bottom = left.removeFromBottom (19);
@@ -167,7 +169,7 @@ void OscPage::resized()
     oscPresets->setBounds (308, 7, 60, 13); oscRandom->setBounds (370, 7, 74, 13);
     sync->setBounds (390, 173, 54, 15);
     routing->setBounds (656, 7, 128, 13);
-    subOct->setBounds (892, 7, 92, 13); subWave->setBounds (1000, 7, 88, 13);
+    subOct->setBounds (870, 7, 60, 13); subWave->setBounds (932, 7, 64, 13); subWay->setBounds (998, 7, 28, 13); noiseWay->setBounds (1061, 7, 28, 13);
     quality->setBounds (1022, 91, 66, 13);
 
     // Right-hand windows
@@ -205,7 +207,7 @@ void OscPage::paintBackground (juce::Graphics& g)
 
     for (int i = 0; i < 2; ++i)
     {
-        window (g, bayArea (i), {}, kTitle, 112); titleSlot (g, i == 0 ? juce::Rectangle<float> (305, 7, 140, 13) : juce::Rectangle<float> (386, 174, 59, 13));
+        window (g, bayArea (i), {}, kTitle, 112); titleSlot (g, i == 0 ? juce::Rectangle<float> (219, 7, 226, 13) : juce::Rectangle<float> (301, 174, 144, 13));
         well (g, bayArea (i).withTrimmedTop (18).withTrimmedLeft (145).reduced (3, 3));
     }
 
@@ -225,7 +227,7 @@ void OscPage::paintBackground (juce::Graphics& g)
 
     window (g, { 792, 4, 300, 80 }, "Mixer"); titleSlot (g, { 842, 7, 247, 13 });
     well (g, { 796, 21, 292, 60 });
-    drawText (g, "Sub", { 846, 7, 42, 13 }, 10, titleDim, juce::Justification::centredRight);
+    drawText (g, "Sub", { 844, 7, 24, 13 }, 10, titleDim, juce::Justification::centredRight); drawText (g, "Noise", { 1026, 7, 33, 13 }, 10, titleDim, juce::Justification::centredRight);
     window (g, { 792, 88, 300, 79 }, "Voice"); titleSlot (g, { 962, 91, 127, 13 });
     well (g, { 796, 105, 202, 60 });
     drawText (g, "Quality", { 964, 91, 54, 13 }, 10, titleDim, juce::Justification::centredRight);

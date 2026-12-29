@@ -19,6 +19,7 @@ struct Patch
     struct Adsr { float a, d, s, r; } env1, env2;
     struct { float delay, a, hold, d, s, r, loop; } env3;
     float velAmp;
+    struct { float osc[2], sub, noise, smp; } out;                      // where each source goes. 0: Engine Core and the effects, 1: straight to the output
     struct Lfo { float shape, rate, sync, div, retrig, delay, phase, mode; } lfo[3];
     float macro[4];
     struct Slot { float src, via, dst, amt, pol; } mat[kNumMatrix];
@@ -94,7 +95,7 @@ enum Dest { dOff, dPitch, dPitch1, dPitch2, dPos1, dPos2, dLvl1, dLvl2, dPan1, d
 // The target that moves one control of a unit that holds the effect `id`, or dOff for switches and lists. The two that existed before version 12 keep their old target
 inline int fxDest (int letter, int id, int control)
 {
-    const auto& t = fxType (id); if (control < 0 || control >= (int) t.controls.size() || t.controls[(size_t) control].type != FxControl::Float) return dOff;
+    const auto& t = fxType (id); if (control < 0 || control >= (int) t.controls.size() || t.controls[(size_t) control].type != FxControl::Float || t.controls[(size_t) control].steady) return dOff;
     return control == t.main ? dFxMain + letter : control == t.mix ? dFxMix + letter : dFxControl + letter * kFxControls + control;
 }
 
@@ -353,5 +354,14 @@ void forEachParam (Patch& p, F&& f)
         const int u = kDefaultFxOrder[(size_t) i];
         for (int c = kFirstFxControls; c < kFxControls; ++c) fl ("fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_c" + S (c + 1), "FX " + unitName (u) + " Control " + S (c + 1), p.unit[u].c[c], 0, 1, 0.5f);
     }
+
+    // Version 14: a way straight to the output for every source, and more filters and reverbs
+    version = 7;
+    const juce::StringArray ways { "Core and effects", "Direct out" };
+    for (int i = 0; i < 2; ++i) ch ("o" + S (i + 1) + "_out", "Osc " + S (i + 1) + " Route", p.out.osc[i], ways, 0);
+    ch ("sub_out", "Sub Route", p.out.sub, ways, 0);
+    ch ("noise_out", "Noise Route", p.out.noise, ways, 0);
+    ch ("smp_out", "Sampler Route", p.out.smp, ways, 0);
+    for (int i = 0; i < kNumFx; ++i) effect (i, 7);
 }
 } // namespace ht

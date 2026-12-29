@@ -50,7 +50,7 @@ ContextMenu::Sheet ContextMenu::fill (const juce::PopupMenu& menu) const
     Sheet s; auto& look = getLookAndFeel(); int w = 90, y = 3;
     for (juce::PopupMenu::MenuItemIterator i (menu); i.next();)
     {
-        const auto& item = i.getItem(); int iw = 0, ih = 0; look.getIdealPopupMenuItemSize (item.text, item.isSeparator, 0, iw, ih);
+        const auto& item = i.getItem(); int iw = 0, ih = 0; if (item.isSectionHeader) look.getIdealPopupMenuSectionHeaderSizeWithOptions (item.text, 0, iw, ih, options); else look.getIdealPopupMenuItemSize (item.text, item.isSeparator, 0, iw, ih);
         s.entries.push_back ({ item, { 3, y, 0, ih } }); w = juce::jmax (w, iw + (item.subMenu != nullptr ? 14 : 0)); y += ih;
     }
     for (auto& e : s.entries) e.area.setWidth (w);
@@ -113,7 +113,7 @@ void ContextMenu::paint (juce::Graphics& g)
         for (int i = 0; i < (int) s.entries.size(); ++i)
         {
             const auto& q = s.entries[(size_t) i]; const juce::Graphics::ScopedSaveState inner (g); g.setOrigin (q.area.getPosition()); const auto area = q.area.withZeroOrigin();
-            if (q.item.isSectionHeader) look.drawPopupMenuSectionHeader (g, area, q.item.text);
+            if (q.item.isSectionHeader) look.drawPopupMenuSectionHeader (g, area.reduced (Look::kMenuInset, 0), q.item.text);
             else look.drawPopupMenuItemWithOptions (g, area, q.item.isEnabled && ((k == overSheet && i == overItem) || (k == 0 && sheets.size() > 1 && sheets[1].from == i)), q.item, options);
         }
         if (k == 0 && t < 1) motion::Menus::edge (g, (float) s.area.getWidth(), (float) h, t);

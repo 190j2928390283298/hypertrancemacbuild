@@ -97,7 +97,14 @@ public:
     juce::Component* getParentComponentForMenuOptions (const juce::PopupMenu::Options&) override;       // menus open inside the window they belong to
     void drawPopupMenuSectionHeader (juce::Graphics&, const juce::Rectangle<int>&, const juce::String&) override;
     void getIdealPopupMenuItemSize (const juce::String&, bool, int, int&, int&) override;
-    int getPopupMenuBorderSize() override { return 3; }
+    // Menus are laid out on one grid. A heading is as high as a row, so rows line up from column to column; headings, highlights
+    // and lines all begin and end kMenuInset from the edge of their column; and an engraved line separates the columns.
+    static constexpr int kMenuRow = 18, kMenuInset = 3;
+    void getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String&, int, int&, int&, const juce::PopupMenu::Options&) override;
+    int getPopupMenuColumnSeparatorWidthWithOptions (const juce::PopupMenu::Options&) override { return 4; }
+    void drawPopupMenuColumnSeparatorWithOptions (juce::Graphics&, const juce::Rectangle<int>&, const juce::PopupMenu::Options&) override;
+    void drawPopupMenuUpDownArrow (juce::Graphics&, int width, int height, bool isScrollUpArrow) override;
+    int getPopupMenuBorderSize() override { return kMenuInset; }        // JUCE also insets headings by this much
     juce::Font getPopupMenuFont() override { return text (10, true); }
     void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int, int, int, int, bool, int, int, bool, bool) override;
     juce::Rectangle<int> getTooltipBounds (const juce::String&, juce::Point<int>, juce::Rectangle<int>) override;

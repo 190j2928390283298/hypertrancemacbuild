@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "IntroSound.h"
 #include "Samples.h"
+#include "dsp/FilterFx.h"
+#include "dsp/Reverbs.h"
 #include "ui/PluginEditor.h"
 
 namespace ht
@@ -21,10 +23,11 @@ static juce::String formatValue (const ParamDef& d, float v)
     if (ends ("_rate"))                                       return juce::String (v, 2) + " Hz";
     if (ends ("_fine"))                                       return juce::String (juce::roundToInt (v)) + " ct";
     if (ends ("_mq") || ends ("_ratio"))                      return juce::String (v, 2) + (ends ("_ratio") ? ":1" : "");
-    if (id == "volume" || ends ("_lg") || ends ("_mg") || ends ("_hg") || ends ("_thr") || ends ("_gain")) return juce::String (v, 1) + " dB";
-    if (ends ("_time") || ends ("_haas") || ends ("_att") || ends ("_rel"))  return juce::String (v, v < 10 ? 1 : 0) + " ms";
+    if (id == "volume" || (id.length() > 3 && id[id.length() - 3] == '_' && id[id.length() - 2] == 'b' && juce::CharacterFunctions::isDigit (id.getLastCharacter())) || ends ("_lg") || ends ("_mg") || ends ("_hg") || ends ("_thr") || ends ("_gain")) return juce::String (v, 1) + " dB";
+    if (ends ("_time") || ends ("_haas") || ends ("_pre") || ends ("_att") || ends ("_rel"))  return juce::String (v, v < 10 ? 1 : 0) + " ms";
     if (id == "glide" || ends ("_a") || ends ("_d") || ends ("_r") || ends ("_hold") || ends ("_delay") || id == "fx_rev_decay")
         return v < 1 ? juce::String (v * 1000, v < 0.01f ? 1 : 0) + " ms" : juce::String (v, 2) + " s";
+    if (ends ("_bal")) return std::abs (v) < 0.005f ? juce::String ("Even") : juce::String (juce::roundToInt (std::abs (v) * 100)) + (v < 0 ? "% early" : "% tail");
     if (ends ("_pan"))
         return std::abs (v) < 0.005f ? "C" : juce::String (juce::roundToInt (std::abs (v) * 100)) + (v < 0 ? " L" : " R");
     return juce::String (juce::roundToInt (v * 100)) + "%";
@@ -129,7 +132,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout (std
         {
             case ParamDef::Bool:   layout.add (std::make_unique<juce::AudioParameterBool> (pid, d.name, d.def > 0.5f)); break;
             case ParamDef::Choice:
-                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56, 72 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
+                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id == "fx_flt_type" ? std::vector<int> { 2 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56, 72 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
                 { layout.add (std::make_unique<GrownChoice> (pid, d.name, d.items, before)); break; }
                 layout.add (std::make_unique<juce::AudioParameterChoice> (pid, d.name, d.items, (int) d.def)); break;
             case ParamDef::Int:    layout.add (std::make_unique<juce::AudioParameterInt> (pid, d.name, (int) d.min, (int) d.max, (int) d.def,
@@ -146,6 +149,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout (std
                             // Accepts what formatValue() writes, plus plain numbers in the displayed unit.
                             const float x = s.getFloatValue();
                             if (s.containsIgnoreCase ("khz")) return x * 1000.0f;
+                            if (d.id.endsWith ("_bal")) return s.containsIgnoreCase ("early") ? -x / 100.0f : x / 100.0f;
                             if (d.id.endsWith ("_pan"))
                                 return s.containsIgnoreCase ("c") ? 0.0f : s.containsIgnoreCase ("l") ? -x / 100.0f : x / 100.0f;
                             const auto sample = formatValue (d, d.max);
@@ -182,6 +186,7 @@ Processor::Processor()
     for (auto& c : ccMap) c = -1;
     for (auto& s : scope) s = 0;
     for (int i = 0; i < 3; ++i) setShape (i, {});
+    for (auto& f : files) f.shape[0] = f.shape[1] = FilterShape::builtin ("Flat");
     for (size_t i = 0; i < order.size(); ++i) order[i] = kDefaultFxOrder[i];
     sequenced.ensureSize (8192);
 
@@ -213,10 +218,11 @@ void Processor::prepareToPlay (double sampleRate, int maxBlock)
     engine.reset();
     refreshUnits();
     fx.prepare (sampleRate);
+    for (auto& h : handed) h = {}; refreshFiles();
     core.prepare (sampleRate);
     transportWasRunning = false;
     sequencer.prepare (sampleRate);
-    half2.reset(); half4.reset();
+    half2.reset(); half4.reset(); straight2.reset(); straight4.reset(); straightRest = 0;
     snap = true;
     soundChanged = false; dip = 1; dipHold = 0;
     lastOversampling = 0;
@@ -230,7 +236,7 @@ void Processor::reset()
     fx.reset();
     core.reset();
     sequencer.reset();
-    half2.reset(); half4.reset();
+    half2.reset(); half4.reset(); straight2.reset(); straight4.reset(); straightRest = 0;
 }
 
 bool Processor::isBusesLayoutSupported (const BusesLayout& l) const
@@ -261,23 +267,30 @@ void Processor::renderChunk (float* l, float* r, int n, double bpm, double ppq, 
     {
         lastOversampling = over;
         engine.setSampleRate (getSampleRate() * over);
-        half2.reset(); half4.reset();
+        half2.reset(); half4.reset(); straight2.reset(); straight4.reset(); straightRest = 0;
     }
-    float a[2][kFxChunk * 4] = {}, b[2][kFxChunk * 2];
-    engine.render (a[0], a[1], n * over, smoothed, *playing[0], *playing[1], bpm, ppq, isPlaying);
-    if (over == 4)
+    float a[2][kFxChunk * 4] = {}, b[2][kFxChunk * 2], own[2][kFxChunk * 4] = {}, sl[kFxChunk], sr[kFxChunk]; float* const straight[2] = { own[0], own[1] };
+    if (engine.render (a[0], a[1], straight, n * over, smoothed, *playing[0], *playing[1], bpm, ppq, isPlaying)) straightRest = 128;
+    auto down = [&] (float (&from)[2][kFxChunk * 4], HalfBand& first, HalfBand& second, float* toL, float* toR)
     {
-        half4.process (a[0], a[1], b[0], b[1], n * 2);
-        half2.process (b[0], b[1], l, r, n);
-    }
-    else if (over == 2) half2.process (a[0], a[1], l, r, n);
-    else { std::copy (a[0], a[0] + n, l); std::copy (a[1], a[1] + n, r); }
+        if (over == 4)
+        {
+            first.process (from[0], from[1], b[0], b[1], n * 2);
+            second.process (b[0], b[1], toL, toR, n);
+        }
+        else if (over == 2) second.process (from[0], from[1], toL, toR, n);
+        else { std::copy (from[0], from[0] + n, toL); std::copy (from[1], from[1] + n, toR); }
+    };
+    down (a, half4, half2, l, r);
+    const bool joined = straightRest > 0;
+    if (joined) { down (own, straight4, straight2, sl, sr); straightRest -= n; if (straightRest <= 0) { straight2.reset(); straight4.reset(); } }
 
     float mods[kNumDests];
     for (int d = 0; d < kNumDests; ++d) mods[d] = engine.liveMod (d);
     core.process (l, r, n, smoothed, mods, engine.soundingPitch(), bpm, ppq, isPlaying, 0);
     fx.process (l, r, n, smoothed, mods, bpm, getFxOrder(), glideStep);
     core.process (l, r, n, smoothed, mods, engine.soundingPitch(), bpm, ppq, isPlaying, 1);
+    if (joined) for (int i = 0; i < n; ++i) { l[i] += sl[i]; r[i] += sr[i]; }
 
     // Around a change of patch the output ducks for about 15 ms. Without it, the first moment of the new
     // sound would play at the old sound's volume. The sequencer and the effect tails carry on underneath.
@@ -498,7 +511,7 @@ Patch Processor::currentPatch() const
 
 bool Processor::inScope (Kind kind, const juce::String& id, const juce::String& unit)
 {
-    if (kind == Kind::Shape) return false;                        // carries no parameters
+    if (kind == Kind::Shape || kind == Kind::FilterShape) return false;       // carries no parameters
     const bool fxParam = id.startsWith ("fx_"), seqParam = id.startsWith ("seq_");
     const auto prefix = unit.upToFirstOccurrenceOf ("@", false, false);
     switch (kind)
@@ -510,7 +523,7 @@ bool Processor::inScope (Kind kind, const juce::String& id, const juce::String& 
         case Kind::FxUnit:      return id.startsWith (prefix) && ! id.endsWith ("_on");
         case Kind::Core:        return id.startsWith ("core_") && id != "core_on";
         case Kind::Sampler:     return id.startsWith ("smp_") && id != "smp_on";
-        case Kind::Shape:       return false;
+        case Kind::Shape: case Kind::FilterShape: return false;
         case Kind::Osc:         return id.startsWith ("o1_") || id.startsWith ("o2_") || id.startsWith ("sub_") || id.startsWith ("noise_")
                                     || id == "sync" || id == "fm" || id == "ring" || id == "analog";
     }
@@ -570,6 +583,112 @@ void Processor::setCompressorMode (int u, int mode)
     const auto& t = fxType (fxComp); setFxValue (u, t.find ("mode"), (float) mode);
     setFxValue (u, t.find ("up"), mode == cmMultiband ? 0.0f : 1.0f);         // only OTT also lifts what is quiet, until it is asked for
 }
+void Processor::setFilterType (int u, int type)
+{
+    beginEdit(); const float now = fxValue (u, flt::freq); const auto& was = filterFxInfo ((int) fxValue (u, flt::type)); const auto& next = filterFxInfo (type);
+    setFxValue (u, flt::type, (float) type);
+    const float before = was.freq > 0 ? was.freq : fxType (fxFilter).controls[flt::freq].def, start = next.freq > 0 ? next.freq : fxType (fxFilter).controls[flt::freq].def;
+    if (std::abs (now / before - 1) < 0.02f || (next.freq > 0 && (now > 6000 || now < 60))) setFxValue (u, flt::freq, start);
+    if (type == ffShape && files[(size_t) u].shape[0]->name == "Flat" && files[(size_t) u].shape[1]->name == "Flat") { setFilterShape (u, 0, *FilterShape::builtin ("Vowel ah")); setFilterShape (u, 1, *FilterShape::builtin ("Vowel ee")); }        // something to hear
+}
+void Processor::setReverbType (int u, int type)
+{
+    beginEdit(); setFxValue (u, rev::type, (float) type); setFxValue (u, rev::character, reverbInfo (type).def);
+    if (reverbInfo (type).decay > 0) setFxValue (u, rev::decay, reverbInfo (type).decay);                 // two and a half seconds is a lot for a room and little for a hall
+    if (type == rvConvolution && files[(size_t) u].impulse == nullptr) setImpulse (u, samples::builtin ("Concrete stairwell"));
+}
+int Processor::variantOf (int u) const
+{
+    const int id = fxIn (u); const int c = id == fxDist ? (int) Distortion::type_ : id == fxComp ? fxType (fxComp).find ("mode") : id == fxFilter ? (int) flt::type : id == fxReverb ? (int) rev::type : -1;
+    return c < 0 ? -1 : (int) fxValue (u, c);
+}
+
+// ------------------------------------------- Curves and impulse responses
+void Processor::setFilterShape (int u, int which, FilterShape s) { s.tidy(); files[(size_t) u].shape[which] = std::make_shared<const FilterShape> (std::move (s)); refreshFiles(); }
+void Processor::setImpulse (int u, SampleSet::Ptr s) { files[(size_t) u].impulse = std::move (s); refreshFiles(); }
+void Processor::setUnitFiles (int u, const UnitFiles& f) { auto& mine = files[(size_t) u]; mine = f; for (auto& s : mine.shape) if (s == nullptr) s = FilterShape::builtin ("Flat"); refreshFiles(); }
+juce::Result Processor::readImpulse (const juce::File& f, SampleSet::Ptr& out, juce::String& remark)
+{
+    Zone z; if (const auto r = samples::read (f, z); r.failed()) return r;
+    const auto& s = *z.sample; const double seconds = s.frames / s.rate; float top = 0; for (int c = 0; c < s.channels; ++c) for (int i = 0; i < s.frames; ++i) top = juce::jmax (top, std::abs (s.data (c, 0)[i]));
+    if (top < 1.0e-5f) return juce::Result::fail (f.getFileName() + " is silent.");
+    remark = seconds > ImpulseAsset::kLongest ? "This is " + juce::String (seconds, 0) + " seconds long. " + juce::String ((int) ImpulseAsset::kLongest) + " seconds from Start are used." : juce::String();
+    if (seconds > ImpulseAsset::kMostRead)                    // a whole song: what lies further back could never be heard, and would only make the project large
+    {
+        const int n = (int) (ImpulseAsset::kMostRead * s.rate); juce::AudioBuffer<float> b (s.channels, n); for (int c = 0; c < s.channels; ++c) b.copyFrom (c, 0, s.data (c, 0), n);
+        z.sample = SampleData::create (b, s.rate, s.name, {}, s.bits); remark = "This is very long, so only its first " + juce::String ((int) ImpulseAsset::kMostRead) + " seconds were kept.";
+    }
+    auto set = std::make_shared<SampleSet>(); set->name = z.name; z.own = false; set->zones.push_back (std::move (z)); out = set; return juce::Result::ok();
+}
+juce::Result Processor::readFilterShape (const juce::File& f, FilterShape& out)
+{
+    Zone z; if (const auto r = samples::read (f, z); r.failed()) return r;
+    const auto& s = *z.sample; juce::AudioBuffer<float> b (s.channels, s.frames); for (int c = 0; c < s.channels; ++c) b.copyFrom (c, 0, s.data (c, 0), s.frames);
+    if (const auto r = FilterShape::analyse (b, s.rate, out); r.failed()) return juce::Result::fail (f.getFileName() + ": " + r.getErrorMessage());
+    out.name = z.name; out.source = f.getFullPathName(); return juce::Result::ok();
+}
+juce::String Processor::impulseTrouble (int u) const
+{
+    const auto& i = files[(size_t) u].impulse; if (i == nullptr || i->zones.empty()) return "No impulse response";
+    return i->zones[0].sample == nullptr ? "Missing: " + i->zones[0].name : juce::String();
+}
+void Processor::previewImpulse (int u)
+{
+    const auto i = files[(size_t) u].impulse; const double rate = getSampleRate(); if (i == nullptr || i->zones.empty() || i->zones[0].sample == nullptr || rate <= 0) return;
+    const auto& s = *i->zones[0].sample; const int frames = juce::jmin (s.frames, (int) (ImpulseAsset::kLongest * s.rate)); std::vector<float> x[2]; for (int c = 0; c < 2; ++c) x[c] = ImpulseAsset::resampled (s.data (juce::jmin (c, s.channels - 1), 0), frames, s.rate, rate);
+    auto b = std::make_shared<juce::AudioBuffer<float>> (2, (int) x[0].size()); for (int c = 0; c < 2; ++c) b->copyFrom (c, 0, x[c].data(), (int) x[c].size()); if (const float top = b->getMagnitude (0, b->getNumSamples()); top > 0) b->applyGain (0.5f / top);
+    const juce::SpinLock::ScopedLockType lock (introLock); std::swap (introSound, b); introRate = 0; introStop = false; introGain = 1; introPos = 0;
+}
+
+// Gives each unit what its effect needs, ready to run. Quick when nothing has changed.
+void Processor::refreshFiles()
+{
+    const juce::ScopedLock held (unitLock); const double rate = getSampleRate();
+    auto hand = [this] (int u, std::shared_ptr<FxAsset> a) { assetPool.push_back (a); fx.give (u, std::move (a)); };
+    for (int u = 0; u < kNumFx; ++u)
+    {
+        const int id = fxIn (u); auto& was = handed[(size_t) u]; const auto& f = files[(size_t) u]; Handed now; now.fx = id;
+        if (id == fxFilter)
+        {
+            now.a = f.shape[0].get(); now.b = f.shape[1].get(); if (was.fx == id && was.a == now.a && was.b == now.b) continue;
+            auto a = std::make_shared<ShapeAsset>(); a->a = f.shape[0]; a->b = f.shape[1]; hand (u, a);
+        }
+        else if (id == fxReverb)
+        {
+            if (rate <= 0 || (int) fxValue (u, rev::type) != rvConvolution) continue;                     // made when it is wanted
+            const auto s = f.impulse != nullptr && ! f.impulse->zones.empty() ? f.impulse->zones[0].sample : SampleData::Ptr();
+            now.a = s.get(); now.rate = rate; if (s != nullptr) for (int k = 0; k < 4; ++k) now.cut[k] = fxValue (u, rev::start + k);
+            if (was.fx == id && was.a == now.a && juce::exactlyEqual (was.rate, rate) && std::equal (now.cut, now.cut + 4, was.cut)) continue;
+            std::shared_ptr<ImpulseAsset> a;
+            if (s != nullptr)
+            {
+                auto& r = resampled[(size_t) u];
+                if (r.of != s.get() || ! juce::exactlyEqual (r.rate, rate)) { r = { s.get(), rate, {} }; const int frames = juce::jmin (s->frames, (int) (ImpulseAsset::kMostRead * s->rate)); for (int c = 0; c < s->channels; ++c) r.data.push_back (ImpulseAsset::resampled (s->data (c, 0), frames, s->rate, rate)); }
+                a = ImpulseAsset::make (r.data, { now.cut[0], juce::jmax (now.cut[0], now.cut[1]), now.cut[2] > 0.5f, now.cut[3] > 0.5f }, rate);
+            }
+            hand (u, a != nullptr ? a : ImpulseAsset::silent());
+        }
+        was = now;
+    }
+}
+juce::ValueTree Processor::filesTree (int u) const
+{
+    juce::ValueTree t ("UnitFiles"); t.setProperty ("unit", u, nullptr); const auto& f = files[(size_t) u];
+    for (int k = 0; k < 2; ++k) if (f.shape[k]->name != "Flat") { juce::ValueTree s ("FilterShape"); s.setProperty ("slot", k, nullptr); s.setProperty ("name", f.shape[k]->name, nullptr); s.setProperty ("points", f.shape[k]->toString(), nullptr); t.appendChild (s, nullptr); }
+    if (f.impulse != nullptr) { const int rule = prefs->embed.load(); t.appendChild (samples::toTree (*f.impulse, rule == 1 ? std::numeric_limits<juce::int64>::max() : rule == 2 ? 0 : 24LL * 1024 * 1024), nullptr); }
+    return t;
+}
+void Processor::loadFiles (int u, const juce::ValueTree& t)
+{
+    UnitFiles f; for (auto& s : f.shape) s = FilterShape::builtin ("Flat");
+    for (const auto& c : t)
+    {
+        if (c.hasType ("FilterShape")) { FilterShape s (c["name"].toString()); if (const auto b = c["points"].toString(); b.isEmpty()) { if (auto q = FilterShape::builtin (s.name)) f.shape[(int) c["slot"] == 1 ? 1 : 0] = q; } else if (FilterShape::fromString (b, s)) { s.tidy(); f.shape[(int) c["slot"] == 1 ? 1 : 0] = std::make_shared<const FilterShape> (std::move (s)); } }
+        else if (c.hasType ("Samples")) f.impulse = samples::fromTree (c);
+    }
+    files[(size_t) u] = f;
+}
+
 // What a target of the router is called now. A control of an effects unit goes by the effect that is in the unit
 juce::String Processor::destName (int d) const
 {
@@ -580,7 +699,8 @@ juce::String Processor::destName (int d) const
     const int id = fxIn (u); const auto& t = fxType (id); const int letter = unitLetter (u);
     if (d >= dFxControl && fxDest (letter, id, control) == dOff) control = -1;
     if (control < 0) return "FX " + unitName (u) + " (unused)";
-    juce::String label (t.controls[(size_t) control].label);
+    const char* called = controlLabel (id, variantOf (u), control); if (called == nullptr) return "FX " + unitName (u) + " (unused)"; juce::String label (called);
+    if (id == fxFilter && control >= flt::band1) label = "Band " + label;
     if (id == fxDist && control >= Distortion::x1) { const auto* own = distInfo ((int) fxValue (u, Distortion::type_)).extra[control - Distortion::x1]; if (own == nullptr) return "FX " + unitName (u) + " (unused)"; label = own; }
     if (id == fxComp && control >= t.find ("lg") && control <= t.find ("hg")) label << " gain";
     static const std::map<int, const char*> brief { { fxDist, "Dist" }, { fxFilter, "FX filter" }, { fxComp, "Comp" } };
@@ -591,6 +711,7 @@ void Processor::refreshUnits()
 {
     const juce::ScopedLock held (unitLock);
     for (int u = 0; u < kNumFx; ++u) fx.install (u, fxIn (u));
+    refreshFiles();
 }
 
 // ------------------------------------------------------------------- Tuning
@@ -646,7 +767,7 @@ void Processor::markClean()
     clean.clear();
     for (auto* p : getParameters()) if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); inScope (Kind::Patch, q->paramID)) clean.push_back (q->getValue());
     for (int i : getFxOrder()) clean.push_back ((float) i);
-    cleanShapes = shapes; cleanSamples = samples;
+    cleanShapes = shapes; cleanSamples = samples; cleanFiles = files;
 }
 bool Processor::modified() const
 {
@@ -654,6 +775,7 @@ bool Processor::modified() const
     for (auto* p : getParameters()) if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); inScope (Kind::Patch, q->paramID) && differs (q->getValue())) return true;
     for (int k : getFxOrder()) if (differs ((float) k)) return true;
     for (int l = 0; l < 3; ++l) if ((int) value ("l" + juce::String (l + 1) + "_shape") == kDrawnShape && ! (shapes[(size_t) l] == cleanShapes[(size_t) l])) return true;
+    for (size_t u = 0; u < files.size(); ++u) { const auto &a = files[u], &b = cleanFiles[u]; if (a.impulse != b.impulse) return true; for (int k = 0; k < 2; ++k) if (a.shape[k] != b.shape[k] && ! (*a.shape[k] == *b.shape[k])) return true; }
     return samples != cleanSamples;
 }
 
@@ -673,6 +795,7 @@ void Processor::setSampleSet (SampleSet::Ptr s)
 double Processor::getTailLengthSeconds() const
 {
     double longest = 6; if (const auto s = samplesPending; s != nullptr && value ("smp_on") > 0.5f) for (const auto& z : s->zones) if (z.sample != nullptr) longest = juce::jmax (longest, z.sample->frames / z.sample->rate + 1);
+    for (int u = 0; u < kNumFx; ++u) if (fxIn (u) == fxReverb) longest = juce::jmax (longest, (int) fxValue (u, rev::type) == rvConvolution && files[(size_t) u].impulse != nullptr ? 1 + ImpulseAsset::kLongest : 1 + 1.2 * (double) fxValue (u, rev::decay));
     return juce::jmin (120.0, longest);
 }
 
@@ -717,22 +840,25 @@ void Processor::timerCallback()
     fx.clean();
     tablePool.erase (std::remove_if (tablePool.begin(), tablePool.end(), [] (auto& t) { return t.use_count() == 1; }), tablePool.end());
     shapePool.erase (std::remove_if (shapePool.begin(), shapePool.end(), [] (auto& t) { return t.use_count() == 1; }), shapePool.end());
+    assetPool.erase (std::remove_if (assetPool.begin(), assetPool.end(), [] (auto& t) { return t.use_count() == 1; }), assetPool.end());
     samplePool.erase (std::remove_if (samplePool.begin(), samplePool.end(), [] (auto& t) { return t.use_count() == 1; }), samplePool.end());
 }
 
 // ------------------------------------------------------------------- State
 juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
 {
+    auto usesFiles = [this] (int u) { const int id = fxIn (u); return (id == fxFilter && (int) fxValue (u, flt::type) == ffShape) || (id == fxReverb && (int) fxValue (u, rev::type) == rvConvolution); };
     juce::ValueTree tree ("HypertranceSynth");
     if (kind == Kind::FxUnit && unit.containsChar ('@'))         // written under the effect's own names, so it loads into any unit
     {
         tree.setProperty ("version", kStateVersion, nullptr);
         const int u = unit.fromFirstOccurrenceOf ("@", false, false).getIntValue(); juce::ValueTree params ("Params"); const auto& t = fxType (fxIn (u));
         for (int c = 0; c < (int) t.controls.size(); ++c) params.setProperty (juce::String (t.prefix) + t.controls[(size_t) c].id, fxValue (u, c), nullptr);
-        tree.appendChild (params, nullptr); return tree;
+        tree.appendChild (params, nullptr); if (usesFiles (u)) tree.appendChild (filesTree (u), nullptr); return tree;
     }
     tree.setProperty ("version", kStateVersion, nullptr);
     auto shapeTree = [this] (int i) { juce::ValueTree t ("LfoShape"); t.setProperty ("lfo", i, nullptr); t.setProperty ("name", shapes[(size_t) i].name, nullptr); t.setProperty ("points", shapes[(size_t) i].toString(), nullptr); return t; };
+    if (kind == Kind::FilterShape) { const auto& s = *files[(size_t) juce::jlimit (0, kNumFx - 1, unit.getIntValue())].shape[unit.endsWithChar ('1') ? 1 : 0]; juce::ValueTree t ("FilterShape"); t.setProperty ("name", s.name, nullptr); t.setProperty ("points", s.toString(), nullptr); tree.appendChild (t, nullptr); return tree; }
     if (kind == Kind::Shape) { tree.appendChild (shapeTree (juce::jlimit (0, 2, unit.getIntValue() - 1)), nullptr); return tree; }
 
     juce::ValueTree params ("Params");
@@ -759,7 +885,9 @@ juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
         juce::StringArray o;
         for (int i : getFxOrder()) o.add (juce::String (i));
         tree.setProperty ("fxOrder", o.joinIntoString (" "), nullptr);
+        for (int u = 0; u < kNumFx; ++u) if (usesFiles (u) || (kind == Kind::Session && (files[(size_t) u].impulse != nullptr || files[(size_t) u].shape[0]->name != "Flat" || files[(size_t) u].shape[1]->name != "Flat"))) tree.appendChild (filesTree (u), nullptr);
     }
+    if (kind == Kind::FxUnit) if (const int u = fxTypeForPrefix (unit); u >= 0 && usesFiles (u)) tree.appendChild (filesTree (u), nullptr);
     if (all || kind == Kind::Osc)
         for (int i = 0; i < 2; ++i)
             if (user[i] != nullptr && (kind == Kind::Session || (int) value ("o" + juce::String (i + 1) + "_table") == choices::kUserTable))
@@ -813,7 +941,11 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
     {
         const int u = unit.fromFirstOccurrenceOf ("@", false, false).getIntValue(); const auto& t = fxType (fxIn (u));
         for (int c = 0; c < (int) t.controls.size(); ++c) { const auto* v = params.getPropertyPointer (juce::String (t.prefix) + t.controls[(size_t) c].id); setFxValue (u, c, v != nullptr ? (float) *v : t.controls[(size_t) c].def); }
-        return;
+        loadFiles (u, tree.getChildWithName ("UnitFiles")); refreshFiles(); return;
+    }
+    if (kind == Kind::FilterShape)
+    {
+        const auto t = tree.getChildWithName ("FilterShape"); FilterShape s (t["name"].toString()); if (t.isValid() && FilterShape::fromString (t["points"].toString(), s)) setFilterShape (juce::jlimit (0, kNumFx - 1, unit.getIntValue()), unit.endsWithChar ('1') ? 1 : 0, std::move (s)); return;
     }
     if (kind == Kind::Shape)
     {
@@ -850,15 +982,18 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
                 }
             }
 
-    // Files from before version 12 know nothing of the controls that effects have gained since. In a unit with a foreign effect
+    // Files from earlier versions know nothing of the controls that effects have gained since. In a unit with a foreign effect
     // the place of such a control held a filler, so there it starts from the effect's own default.
-    const bool older = tree.hasProperty ("version") && (int) tree["version"] < 2;
+    if (all || kind == Kind::FxChainKind) { for (int u = 0; u < kNumFx; ++u) loadFiles (u, {}); for (const auto& t : tree) if (t.hasType ("UnitFiles")) loadFiles (juce::jlimit (0, kNumFx - 1, (int) t["unit"]), t); }
+    if (kind == Kind::FxUnit) if (const int u = fxTypeForPrefix (unit); u >= 0) loadFiles (u, tree.getChildWithName ("UnitFiles"));
+    const int layout = tree.hasProperty ("version") ? (int) tree["version"] : kStateVersion; auto isNew = [layout] (const FxControl& q) { return (layout < 2 && q.version >= 6) || (layout < 3 && q.version >= 7); };
     auto gained = [&] (const juce::String& id) -> std::optional<float>
     {
-        if (! older || id.length() < 7 || ! id.startsWith ("fx_") || id[4] != '_' || id[5] != 'c') return {};
+        if (layout >= kStateVersion || id.length() < 7 || ! id.startsWith ("fx_") || id[4] != '_' || id[5] != 'c') return {};
         const int u = kDefaultFxOrder[(size_t) juce::jlimit (0, kNumFx - 1, (int) id[3] - 'a')], c = id.substring (6).getIntValue() - 1, held = (int) params.getProperty (id.substring (0, 5) + "type", u + 1) - 1;
         if (held < 0 || held == u) return {};
-        const auto& list = fxType (held).controls; return c < (int) list.size() && list[(size_t) c].version >= 6 ? std::optional<float> (list[(size_t) c].to01 (list[(size_t) c].def)) : std::nullopt;
+        if (held == fxFilter && c == flt::type && layout < 3) return fxType (fxFilter).controls[flt::type].to01 (std::round ((float) params.getProperty (id, 0.0f)));       // a choice of two then
+        const auto& list = fxType (held).controls; return c < (int) list.size() && isNew (list[(size_t) c]) ? std::optional<float> (list[(size_t) c].to01 (list[(size_t) c].def)) : std::nullopt;
     };
     for (auto* p : getParameters())
         if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p))
@@ -913,7 +1048,7 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
         {
             const auto name = memory.getPropertyName (i).toString(); const auto cells = juce::StringArray::fromTokens (memory[memory.getPropertyName (i)].toString(), " ", {}); std::array<float, kFxControls> v {};
             const auto& list = fxType (name.fromLastOccurrenceOf ("_", false, false).getIntValue()).controls;
-            for (int c = 0; c < kFxControls; ++c) { const auto* q = c < (int) list.size() ? &list[(size_t) c] : nullptr; v[(size_t) c] = q != nullptr && (c >= cells.size() || (older && q->version >= 6)) ? q->to01 (q->def) : c < cells.size() ? juce::jlimit (0.0f, 1.0f, cells[c].getFloatValue()) : 0.5f; }
+            for (int c = 0; c < kFxControls; ++c) { const auto* q = c < (int) list.size() ? &list[(size_t) c] : nullptr; v[(size_t) c] = q != nullptr && (c >= cells.size() || isNew (*q)) ? q->to01 (q->def) : c < cells.size() ? juce::jlimit (0.0f, 1.0f, cells[c].getFloatValue()) : 0.5f; }
             fxMemory[{ name.substring (1).getIntValue(), name.fromLastOccurrenceOf ("_", false, false).getIntValue() }] = v;
         }
     }
@@ -932,12 +1067,12 @@ void Processor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
         if (auto tree = juce::ValueTree::fromXml (*xml); tree.hasType ("HypertranceSynth"))
-            loadTree (tree, Kind::Session);
+            { loadTree (tree, Kind::Session); ++projects; }
 }
 
 void Processor::initialise (Kind kind, const juce::String& unit)
 {
-    beginEdit (kind != Kind::Seq && ! (kind == Kind::Patch && sequence.owned));
+    beginEdit (kind == Kind::Seq ? Snapshot::sequencer : kind == Kind::Patch && sequence.owned ? Snapshot::everything : Snapshot::sound);
     juce::ValueTree blank ("HypertranceSynth");
     if (kind == Kind::Seq)                                       // an empty grid is silent, so start with straight steps
     {
@@ -958,7 +1093,7 @@ void Processor::initialise (Kind kind, const juce::String& unit)
 // Random values are drawn from musically useful ranges rather than the full span.
 void Processor::randomise (Kind kind)
 {
-    beginEdit (kind != Kind::Seq);
+    beginEdit (kind == Kind::Seq ? Snapshot::sequencer : Snapshot::sound);
     if (kind == Kind::Patch) soundChanged = true;
     auto& r = juce::Random::getSystemRandom();
     auto between = [&r] (float a, float b) { return a + (b - a) * r.nextFloat(); };
@@ -1088,55 +1223,72 @@ void Processor::randomiseEffect (int u)
 }
 
 // -------------------------------------------------------------------- Undo
-Snapshot Processor::capture (bool soundOnly) const
+Snapshot Processor::capture (Snapshot::Scope what) const
 {
     Snapshot s;
-    s.soundOnly = soundOnly;
-    for (auto* p : getParameters()) s.params.push_back (p->getValue());
+    s.scope = what;
     s.pattern = pattern.values();
+    if (what == Snapshot::notes) return s;
+    for (auto* p : getParameters()) s.params.push_back (p->getValue());
+    s.sequence = sequence;
+    if (what == Snapshot::sequencer) return s;
     s.order = getFxOrder();
     for (int i = 0; i < 2; ++i) { s.user[i] = user[i]; s.userName[i] = userName[i]; }
     s.presetName = presetName;
     for (size_t i = 0; i < 3; ++i) s.shapes[i] = shapes[i];
-    s.samples = samples; s.sequence = sequence;
+    s.samples = samples; s.files = files;
     return s;
 }
 
 void Processor::restore (const Snapshot& s)
 {
+    if (s.scope == Snapshot::notes) { pattern.assign (s.pattern); return; }              // the clock, the settings and what is sounding never notice
     restoring = true;
-    if (s.presetName != presetName) soundChanged = true;
-    auto keep = [&s] (juce::AudioProcessorParameter* p)
+    const bool ofSound = s.scope != Snapshot::sequencer, ofSequencer = s.scope != Snapshot::sound;
+    if (ofSound && s.presetName != presetName) soundChanged = true;
+    auto keep = [&] (juce::AudioProcessorParameter* p)
     {
         auto* q = dynamic_cast<juce::AudioProcessorParameterWithID*> (p);
-        return s.soundOnly && q != nullptr && q->paramID.startsWith ("seq_");
+        return q != nullptr && ! (q->paramID.startsWith ("seq_") ? ofSequencer : ofSound);
     };
     for (int i = 0; i < getParameters().size(); ++i)
         if (auto* p = getParameters()[i]; ! keep (p) && ! juce::approximatelyEqual (p->getValue(), s.params[(size_t) i]))
             p->setValueNotifyingHost (s.params[(size_t) i]);
-    if (! s.soundOnly) { pattern.assign (s.pattern); sequence = s.sequence; } else sequence.owned = s.sequence.owned;
-    setFxOrder (s.order);
-    for (int i = 0; i < 2; ++i) { user[i] = s.user[i]; userName[i] = s.userName[i]; }
-    presetName = s.presetName;
-    for (int i = 0; i < 3; ++i) setShape (i, s.shapes[i]);
-    setSampleSet (s.samples);
-    refreshTables();
-    refreshUnits();
+    if (ofSequencer) { pattern.assign (s.pattern); sequence = s.sequence; } else sequence.owned = s.sequence.owned;
+    if (ofSound)
+    {
+        setFxOrder (s.order);
+        for (int i = 0; i < 2; ++i) { user[i] = s.user[i]; userName[i] = s.userName[i]; }
+        presetName = s.presetName;
+        for (int i = 0; i < 3; ++i) setShape (i, s.shapes[i]);
+        setSampleSet (s.samples); files = s.files;
+        refreshTables();
+        refreshUnits();
+    }
     restoring = false;
 }
 
-void Processor::beginEdit (bool soundOnly)
+void Processor::beginEdit (Snapshot::Scope what)
 {
     if (restoring) return;
-    undoStack.push_back (capture (soundOnly));
-    if (undoStack.size() > 100) undoStack.erase (undoStack.begin());
+    if (const int now = projects.load(); historyOf != now) { undoStack.clear(); historyOf = now; }        // notes of another project must not come back into this one
+    undoStack.push_back (capture (what));
+    if (undoStack.size() > 300) undoStack.erase (undoStack.begin());
     redoStack.clear();
+}
+
+void Processor::editPattern (int lane, int step, float value, bool& begun)
+{
+    const float now = pattern.get (lane, step), next = Pattern::fit (lane, value);
+    if (juce::approximatelyEqual (now, next)) return;
+    if (! std::exchange (begun, true)) beginEdit (Snapshot::notes);
+    pattern.set (lane, step, next);
 }
 
 bool Processor::undo()
 {
-    if (undoStack.empty()) return false;
-    redoStack.push_back (capture (undoStack.back().soundOnly));
+    if (! canUndo()) return false;
+    redoStack.push_back (capture (undoStack.back().scope));
     restore (undoStack.back());
     undoStack.pop_back();
     return true;
@@ -1144,8 +1296,8 @@ bool Processor::undo()
 
 bool Processor::redo()
 {
-    if (redoStack.empty()) return false;
-    undoStack.push_back (capture (redoStack.back().soundOnly));
+    if (! canRedo()) return false;
+    undoStack.push_back (capture (redoStack.back().scope));
     restore (redoStack.back());
     redoStack.pop_back();
     return true;
@@ -1155,7 +1307,8 @@ bool Processor::redo()
 void Processor::audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int parameter)
 {
     if (! juce::MessageManager::existsAndIsCurrentThread()) return;
-    beginEdit();
+    auto* q = dynamic_cast<const juce::AudioProcessorParameterWithID*> (getParameters()[parameter]);
+    beginEdit (q != nullptr && q->paramID.startsWith ("seq_") ? Snapshot::sequencer : Snapshot::sound);
     if (const int i = routeEndedBy (parameter); i >= 0) routeWasActive = routeParams[i][0]->load() > 0 && routeParams[i][2]->load() > 0;
 }
 

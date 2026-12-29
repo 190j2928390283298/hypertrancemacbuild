@@ -382,16 +382,26 @@ juce::PopupMenu::Options Look::getOptionsForComboBoxPopupMenu (juce::ComboBox& b
 }
 void Look::getIdealPopupMenuItemSize (const juce::String& s, bool separator, int, int& w, int& h)
 {
-    w = separator ? 50 : (int) textWidth (s, 10, true) + 44;
-    h = separator ? 7 : 18;
+    w = separator ? 50 : (int) textWidth (s, 10, true) + 46;
+    h = separator ? kMenuRow / 2 : kMenuRow;
+}
+void Look::getIdealPopupMenuSectionHeaderSizeWithOptions (const juce::String& s, int, int& w, int& h, const juce::PopupMenu::Options&) { w = (int) textWidth (s, 10, true) + 30; h = kMenuRow; }
+void Look::drawPopupMenuColumnSeparatorWithOptions (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::PopupMenu::Options&)
+{
+    const auto r = area.toFloat().withSizeKeepingCentre (2, (float) area.getHeight() - 2 * kMenuInset);
+    g.setColour (shade); g.fillRect (r.withWidth (1)); g.setColour (steel.withAlpha (0.6f)); g.fillRect (r.withTrimmedLeft (1));
+}
+void Look::drawPopupMenuUpDownArrow (juce::Graphics& g, int w, int h, bool up)
+{
+    g.setColour (gun); g.fillRect (2, 0, w - 4, h); arrow (g, { (float) (w / 2), (float) (h / 2) }, up ? 0 : 2, ice);
 }
 void Look::drawPopupMenuItemWithOptions (juce::Graphics& g, const juce::Rectangle<int>& area, bool highlighted, const juce::PopupMenu::Item& item, const juce::PopupMenu::Options&)
 {
-    const auto r = area.toFloat();
+    const auto r = area.reduced (kMenuInset, 0).toFloat();
     if (item.isSeparator)
     {
-        g.setColour (shade); g.fillRect (r.getX() + 3, r.getCentreY() - 1, r.getWidth() - 6, 1.0f);
-        g.setColour (steel); g.fillRect (r.getX() + 3, r.getCentreY(), r.getWidth() - 6, 1.0f); return;
+        const float y = std::floor (r.getCentreY()); g.setColour (shade); g.fillRect (r.getX(), y - 1, r.getWidth(), 1.0f);
+        g.setColour (steel.withAlpha (0.6f)); g.fillRect (r.getX(), y, r.getWidth(), 1.0f); return;
     }
     const float lit = menus.lit (&item, highlighted && item.isEnabled);
     if (lit > 0)
@@ -405,14 +415,21 @@ void Look::drawPopupMenuItemWithOptions (juce::Graphics& g, const juce::Rectangl
         led (g, lamp, volt, 1); light::bloom (g, lamp.getCentre(), 15, volt, 0.9f * menus.fresh (&item));
     }
     const auto c = ! item.isEnabled ? steel : label.interpolatedWith (onAccent, lit);
-    drawText (g, item.text, r.withTrimmedLeft (19), 10, c, juce::Justification::centredLeft, true);
+    if (item.text.length() > 3 && item.text.substring (1, 3) == "  ")                                          // "I  Delay": the letters are not equally wide, the names line up all the same
+    {
+        drawText (g, item.text.substring (0, 1), r.withTrimmedLeft (17).withWidth (10), 10, item.isEnabled ? ice.interpolatedWith (onAccent, lit) : c, juce::Justification::centred, true);
+        drawText (g, item.text.substring (3), r.withTrimmedLeft (32), 10, c, juce::Justification::centredLeft, true);
+    }
+    else drawText (g, item.text, r.withTrimmedLeft (17), 10, c, juce::Justification::centredLeft, true);
     if (item.subMenu != nullptr && (item.itemID == 0 || item.subMenu->getNumItems() > 0)) arrow (g, { r.getRight() - 9 + std::round (lit), r.getCentreY() }, 1, c);
 }
 void Look::drawPopupMenuSectionHeader (juce::Graphics& g, const juce::Rectangle<int>& area, const juce::String& s)
 {
-    const auto r = area.toFloat();
+    // The band sits inside its row with a pixel to spare above and below, and carries the same light mark as the title of a window
+    const auto r = area.toFloat().reduced (0, 1);
     g.setGradientFill ({ cobaltLo.brighter (0.2f), r.getX(), 0, ground, r.getRight(), 0, false }); g.fillRect (r);
-    drawText (g, s, r.withTrimmedLeft (6), 10, titleInk, juce::Justification::centredLeft, true);
+    g.setColour (ice); g.fillRect (r.withWidth (2));
+    drawText (g, s, r.withTrimmedLeft (8), 10, titleInk, juce::Justification::centredLeft, true);
 }
 
 void Look::drawScrollbar (juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int w, int h, bool vertical, int start, int size, bool over, bool down)

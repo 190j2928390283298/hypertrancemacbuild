@@ -240,20 +240,20 @@ void StepGrid::paint (juce::Graphics& g)
 void StepGrid::edit (juce::Point<float> p)
 {
     const auto r = lane (activeLane); const int s = stepAt (p.x);
-    auto& pat = ui.proc.pattern;
+    const auto& pat = ui.proc.pattern;
     const auto& info = laneInfo (activeLane);
-    if (resetting) { pat.set (activeLane, s, activeLane == laneOn ? 0 : info.def); return; }
+    if (resetting) { put (activeLane, s, activeLane == laneOn ? 0 : info.def); return; }
     const float up = juce::jlimit (0.0f, 1.0f, (r.getBottom() - 3 - p.y) / (r.getHeight() - 6));
     switch (activeLane)
     {
-        case laneOn:   pat.set (laneOn, s, erasing ? 0.0f : 1.0f); break;
+        case laneOn:   put (laneOn, s, erasing ? 0.0f : 1.0f); break;
         case laneNote:
             if (mode == Sequencer::Arp) break;
-            if (pat.get (laneOn, s) < 0.5f && pat.get (laneGate, s) > 1) pat.set (laneGate, s, laneInfo (laneGate).def);
-            pat.set (laneNote, s, (float) noteFor (p.y)); pat.set (laneOn, s, 1); break;
-        case laneGate: pat.set (laneGate, s, info.min + up * (1 - info.min)); break;                     // longer than a step: at the end of the note above
-        case laneMod:  { const float v = up * 2 - 1; pat.set (laneMod, s, std::abs (v) < 0.06f ? 0.0f : v); break; }
-        default:       pat.set (activeLane, s, info.min + up * (info.max - info.min));
+            if (pat.get (laneOn, s) < 0.5f && pat.get (laneGate, s) > 1) put (laneGate, s, laneInfo (laneGate).def);
+            put (laneNote, s, (float) noteFor (p.y)); put (laneOn, s, 1); break;
+        case laneGate: put (laneGate, s, info.min + up * (1 - info.min)); break;                     // longer than a step: at the end of the note above
+        case laneMod:  { const float v = up * 2 - 1; put (laneMod, s, std::abs (v) < 0.06f ? 0.0f : v); break; }
+        default:       put (activeLane, s, info.min + up * (info.max - info.min));
     }
     hoverStep = s; hoverLane = activeLane;
     repaint();
@@ -268,7 +268,7 @@ void StepGrid::hear (int s)
 void StepGrid::erase (juce::Point<float> a, juce::Point<float> b)
 {
     const int n = juce::jmax (1, (int) (a.getDistanceFrom (b) / 3));
-    for (int i = 0; i <= n; ++i) if (const int s = noteAt (a + (b - a) * ((float) i / (float) n)); s >= 0) { begin(); ui.proc.pattern.set (laneOn, s, 0); }
+    for (int i = 0; i <= n; ++i) if (const int s = noteAt (a + (b - a) * ((float) i / (float) n)); s >= 0) { put (laneOn, s, 0); }
     repaint();
 }
 
@@ -296,10 +296,10 @@ void StepGrid::mouseDown (const juce::MouseEvent& e)
             if (! end) hear (s);
             repaint(); return;
         }
-        hold = Hold::paint; begin(); edit (e.position); heldStep = stepAt (e.position.x); hear (heldStep); return;
+        hold = Hold::paint; edit (e.position); heldStep = stepAt (e.position.x); hear (heldStep); return;
     }
-    if (activeLane == laneOn && rightButton) { hold = Hold::value; erasing = true; resetting = false; begin(); edit (e.position); return; }
-    hold = Hold::value; begin(); resetting = rightButton;
+    if (activeLane == laneOn && rightButton) { hold = Hold::value; erasing = true; resetting = false; edit (e.position); return; }
+    hold = Hold::value; resetting = rightButton;
     erasing = activeLane == laneOn && ui.proc.pattern.get (laneOn, stepAt (e.position.x)) > 0.5f;
     edit (e.position);
 }
@@ -315,7 +315,7 @@ void StepGrid::mouseDrag (const juce::MouseEvent& e)
     }
     if (panning) { const auto bar = strip(); aim (view, (e.position.x - bar.getX()) / bar.getWidth() * (float) columns - view * 0.5f, true); return; }
     if (hold != Hold::nothing && ! live()) { letGo(); return; }                                      // it was switched off in the middle of a drag
-    auto& pat = ui.proc.pattern; if (hold != Hold::nothing) follow (e.position);
+    const auto& pat = ui.proc.pattern; if (hold != Hold::nothing) follow (e.position);
     switch (hold)
     {
         case Hold::erase:  erase (last, e.position); break;
@@ -326,7 +326,7 @@ void StepGrid::mouseDrag (const juce::MouseEvent& e)
             if (e.getDistanceFromDragStart() < 2 && ! begun) break;
             float len = pressGate + timeAt (e.position.x) - pressTime; const float most = (float) (columns - heldStep);
             if (! e.mods.isAltDown()) len = len < 1 ? juce::jmax (0.25f, std::round (len * 4) / 4) : std::round (len);        // quarters of a step, then whole steps
-            len = juce::jlimit (0.05f, most, len); if (! juce::approximatelyEqual (len, pat.get (laneGate, heldStep))) { begin(); pat.set (laneGate, heldStep, len); repaint(); }
+            len = juce::jlimit (0.05f, most, len); if (! juce::approximatelyEqual (len, pat.get (laneGate, heldStep))) { put (laneGate, heldStep, len); repaint(); }
             break;
         }
         case Hold::move:
@@ -336,10 +336,10 @@ void StepGrid::mouseDrag (const juce::MouseEvent& e)
             const int pitch = noteFor (e.position.y), wanted = juce::jlimit (0, columns - 1, heldStep + (int) std::floor (timeAt (e.position.x)) - (int) std::floor (pressTime));
             if (wanted != heldStep && pat.get (laneOn, wanted) < 0.5f)                                   // a free step takes the whole note over, with everything that belongs to it
             {
-                begin(); for (int l = 0; l < kNumLanes; ++l) { const float mine = pat.get (l, heldStep); pat.set (l, heldStep, l == laneOn ? 0.0f : laneInfo (l).def); pat.set (l, wanted, mine); }
+                for (int l = 0; l < kNumLanes; ++l) { const float mine = pat.get (l, heldStep); put (l, heldStep, l == laneOn ? 0.0f : laneInfo (l).def); put (l, wanted, mine); }
                 pressTime += (float) (wanted - heldStep); heldStep = wanted; repaint();
             }
-            if (pitch != (int) pat.get (laneNote, heldStep)) { begin(); pat.set (laneNote, heldStep, (float) pitch); hear (heldStep); repaint(); }
+            if (pitch != (int) pat.get (laneNote, heldStep)) { put (laneNote, heldStep, (float) pitch); hear (heldStep); repaint(); }
             break;
         }
         case Hold::nothing: default: break;
@@ -456,14 +456,14 @@ void TrackerView::mouseMove (const juce::MouseEvent& e)
 }
 void TrackerView::mouseDown (const juce::MouseEvent& e)
 {
+    begun = false;
     if (e.mods.isMiddleButtonDown()) { grabRow = first; dragLane = -1; return; }                  // drags the list, never a value
     find (e.getPosition(), dragLane, dragStep); if (! live()) dragLane = -1;                      // switched off: the pattern stays as it is
     if (dragStep < 0 || dragLane < 0) { dragLane = -1; return; }
-    ui.proc.beginEdit();
-    auto& pat = ui.proc.pattern;
-    if (e.mods.isPopupMenu()) { wiping = true; pat.set (laneOn, dragStep, 0); return; }
+    const auto& pat = ui.proc.pattern;
+    if (e.mods.isPopupMenu()) { wiping = true; put (laneOn, dragStep, 0); return; }
     if (dragLane == laneNote && pat.get (laneOn, dragStep) > 0.5f) hear();
-    if (dragLane == laneOn) { pat.set (laneOn, dragStep, pat.get (laneOn, dragStep) > 0.5f ? 0.0f : 1.0f); dragLane = -1; return; }
+    if (dragLane == laneOn) { put (laneOn, dragStep, pat.get (laneOn, dragStep) > 0.5f ? 0.0f : 1.0f); dragLane = -1; return; }
     dragStart = pat.get (dragLane, dragStep);
 }
 void TrackerView::hear()                                 // the note of the row that is dragged, once for each pitch
@@ -475,17 +475,17 @@ void TrackerView::mouseDrag (const juce::MouseEvent& e)
 {
     if (grabRow >= 0) { scrollTo (grabRow - juce::roundToInt ((float) e.getDistanceFromDragStartY() / (float) kRow)); return; }
     if (! live()) { mouseUp (e); dragLane = -1; return; }
-    if (wiping) { int l, s; find ({ 10, e.y }, l, s); if (s >= 0) for (int k = juce::jmin (s, dragStep); k <= juce::jmax (s, dragStep); ++k) ui.proc.pattern.set (laneOn, k, 0); return; }
+    if (wiping) { int l, s; find ({ 10, e.y }, l, s); if (s >= 0) for (int k = juce::jmin (s, dragStep); k <= juce::jmax (s, dragStep); ++k) put (laneOn, k, 0); return; }
     if (dragLane <= laneOn || std::abs (e.getDistanceFromDragStartY()) < 3) return;
     const auto& info = laneInfo (dragLane);
-    ui.proc.pattern.set (dragLane, dragStep, dragLane == laneGate && dragStart <= 1 ? juce::jmin (1.0f, dragStart - (float) e.getDistanceFromDragStartY() / 110.0f) : dragStart - (float) e.getDistanceFromDragStartY() * (dragLane == laneGate ? 8.0f : dragLane == laneNote ? 24.0f : info.max - info.min) / (info.whole ? 160.0f : 110.0f));
-    if (dragLane != laneMod) ui.proc.pattern.set (laneOn, dragStep, 1);
+    put (dragLane, dragStep, dragLane == laneGate && dragStart <= 1 ? juce::jmin (1.0f, dragStart - (float) e.getDistanceFromDragStartY() / 110.0f) : dragStart - (float) e.getDistanceFromDragStartY() * (dragLane == laneGate ? 8.0f : dragLane == laneNote ? 24.0f : info.max - info.min) / (info.whole ? 160.0f : 110.0f));
+    if (dragLane != laneMod) put (laneOn, dragStep, 1);
     if (dragLane == laneNote) hear();
 }
 void TrackerView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     int l, s; find (e.getPosition(), l, s);
-    if (l > laneOn && s >= 0 && live()) ui.proc.pattern.set (l, s, laneInfo (l).def);
+    if (l > laneOn && s >= 0 && live()) put (l, s, laneInfo (l).def);
 }
 
 // -------------------------------------------------------------- MIDI drag
@@ -557,7 +557,7 @@ SeqPage::SeqPage (Ui& u)
       {
           const int n = (int) ui.proc.value ("seq_steps");
           if (n > kMaxSteps / 2) return;
-          ui.proc.beginEdit();
+          ui.proc.beginEdit (Snapshot::sequencer);
           for (int l = 0; l < kNumLanes; ++l) for (int s = 0; s < n; ++s) ui.proc.pattern.set (l, s + n, ui.proc.pattern.get (l, s));
           ui.proc.setValue ("seq_steps", (float) (n * 2));
       }),
@@ -600,10 +600,10 @@ void SeqPage::savePattern (bool asNew)
 }
 void SeqPage::shift (int by)
 {
-    ui.proc.beginEdit();
+    bool begun = false;
     const int n = (int) ui.proc.value ("seq_steps");
     const auto v = ui.proc.pattern.values();
-    for (int l = 0; l < kNumLanes; ++l) for (int s = 0; s < n; ++s) ui.proc.pattern.set (l, s, v[(size_t) l][(size_t) ((s + by + n) % n)]);
+    for (int l = 0; l < kNumLanes; ++l) for (int s = 0; s < n; ++s) ui.proc.editPattern (l, s, v[(size_t) l][(size_t) ((s + by + n) % n)], begun);
 }
 void SeqPage::tick()
 {

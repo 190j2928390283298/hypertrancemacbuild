@@ -19,6 +19,7 @@ struct Ui : private juce::Timer
     std::function<void (int osc)> openTableEditor;
     std::function<void (int lfo)> openLfoEditor;
     std::function<void()> openSampleEditor;
+    std::function<void (int unit, int slot)> openCurveEditor;         // of a filter effect; slot 0 is shape A
     std::function<void (int dest)> openMatrix;           // shows what is patched to a destination
     std::function<void (std::function<void()>)> replacing;        // runs it, after asking if there are unsaved changes and the person wants to be asked
     std::function<void (const juce::String& title, const juce::String& text, const juce::String& yes, std::function<void()>)> confirm;       // asks, then does it
@@ -154,6 +155,23 @@ public:
     void attach (Ui&, const juce::String& id);            // to another parameter
 private:
     std::unique_ptr<juce::ButtonParameterAttachment> attachment;
+};
+
+// Where a sound source goes: through Engine Core and the effects, or straight to the output. Lit when it goes straight out.
+class RouteSwitch : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    RouteSwitch (Ui&, const juce::String& id, const juce::String& source, bool brief);        // brief: "FX" or "OUT", where there is little room
+    bool direct() const { return current; }
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
+    void mouseExit (const juce::MouseEvent&) override  { hovered = false; repaint(); }
+private:
+    juce::String source; const bool brief; bool current = false, hovered = false, held = false;
+    motion::Cells lights { *this, [this] (int) { repaint(); } };
+    juce::ParameterAttachment attachment;
 };
 
 // A choice parameter as a row of lit buttons, optionally drawn as LFO shapes.
@@ -292,6 +310,11 @@ private:
     void tick() override;
 };
 
+// Buttons side by side that fill their row to the last pixel: the first begins and the last ends exactly where the row does
+template <typename List> void fillRow (const List& buttons, int count, juce::Rectangle<int> row, int gap = 2)
+{
+    for (int i = 0; i < count; ++i) { const int a = row.getX() + (row.getWidth() + gap) * i / count, b = row.getX() + (row.getWidth() + gap) * (i + 1) / count - gap; buttons[i]->setBounds (a, row.getY(), b - a, row.getHeight()); }
+}
 juce::Result importWavetable (Processor&, int osc, const juce::File&);
 juce::String describeModulation (Processor&, int source); // "Cutoff 1, Reverb mix"
 juce::String movedBy (Processor&, int source);            // the same, with what envelopes 1 and 2 always do

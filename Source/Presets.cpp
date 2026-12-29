@@ -20,6 +20,7 @@ namespace
             case Kind::Core:        return { factory::cores, count (factory::cores) };
             case Kind::Sampler:     return { factory::samplers, count (factory::samplers) };
             case Kind::Shape:       return { factory::shapes, count (factory::shapes) };
+            case Kind::FilterShape: return { factory::curves, count (factory::curves) };
             case Kind::Session:
             default:                return { nullptr, 0 };
         }
@@ -78,9 +79,28 @@ juce::ValueTree PresetBank::treeFor (Kind kind, const juce::String& called, cons
         if (LfoShape::fromString (body).points.size() != (size_t) juce::StringArray::fromTokens (body, " ", {}).size()) complain ("points");
         return tree;
     }
+    if (kind == Kind::FilterShape)
+    {
+        const auto q = FilterShape::builtin (called); if (q == nullptr) { complain ("curve"); return tree; }
+        juce::ValueTree s ("FilterShape"); s.setProperty ("name", called, nullptr); s.setProperty ("points", q->toString(), nullptr); tree.appendChild (s, nullptr); return tree;
+    }
+    // "d.curveA=Vowel_ah" and "j.impulse=Metal_tank" give a unit what it works with. For the preset of a single effect the letter is left out
+    auto file = [&] (int letter, const juce::String& what, const juce::String& name)
+    {
+        const int u = kDefaultFxOrder[(size_t) letter]; auto t = tree.getChildWithProperty ("unit", u); if (! t.isValid()) { t = juce::ValueTree ("UnitFiles"); t.setProperty ("unit", u, nullptr); tree.appendChild (t, nullptr); }
+        if (what == "impulse") { if (! samples::impulses().contains (name)) return false; juce::ValueTree s ("Samples"); s.setProperty ("builtin", name, nullptr); t.appendChild (s, nullptr); return true; }
+        if (! FilterShape::builtins().contains (name)) return false;
+        juce::ValueTree s ("FilterShape"); s.setProperty ("slot", what == "curveB" ? 1 : 0, nullptr); s.setProperty ("name", name, nullptr); t.appendChild (s, nullptr); return true;
+    };
     for (const auto& token : juce::StringArray::fromTokens (body, " ", {}))
     {
         if (token.isEmpty()) continue;
+        if (const auto k = token.upToFirstOccurrenceOf ("=", false, false), what = k.fromLastOccurrenceOf (".", false, false); (what == "impulse" || what == "curveA" || what == "curveB") && (kind == Kind::Patch || kind == Kind::FxChainKind || kind == Kind::FxUnit))
+        {
+            const int letter = k.containsChar ('.') ? k[0] - 'a' : 0;
+            if (letter < 0 || letter >= kNumFx || ! file (letter, what, token.fromFirstOccurrenceOf ("=", false, false).replaceCharacter ('_', ' '))) complain (token);
+            continue;
+        }
         const auto key = token.upToFirstOccurrenceOf ("=", false, false), val = token.fromFirstOccurrenceOf ("=", false, false);
         if (key == "mod")
         {
@@ -162,6 +182,7 @@ juce::String PresetBank::oldExtension (Kind k)
         case Kind::Core:        return ".htcore";
         case Kind::Sampler:     return ".htsmp";
         case Kind::Shape:       return ".htlfo";
+        case Kind::FilterShape: return ".htcurve";            // new in version 14: there never was such a file, but the library is arranged under these names
         case Kind::Seq:         return ".htseq";
         case Kind::Patch: case Kind::Session:
         default:                return ".htpatch";
@@ -183,6 +204,7 @@ juce::File PresetBank::folder (Kind k, const juce::String& unit)
         case Kind::Core:        return root.getChildFile ("Engine Core");
         case Kind::Sampler:     return root.getChildFile ("Sampler");
         case Kind::Shape:       return root.getChildFile ("LFO shapes");
+        case Kind::FilterShape: return root.getChildFile ("Filter shapes");
         case Kind::Seq:         return root.getChildFile ("Sequences");
         case Kind::Patch: case Kind::Session:
         default:                return root.getChildFile ("Patches");
@@ -320,16 +342,17 @@ bool PresetBank::load (Kind kind, const PresetInfo& info, const juce::String& un
     if (info.isFactory()) tree = factoryTree (kind, info.factoryIndex, unit);
     else { const auto xml = juce::parseXML (info.file); const auto r = readable (xml.get()); trouble = r.failed() ? r.getErrorMessage() : juce::String(); if (r.failed()) return false; tree = juce::ValueTree::fromXml (*xml); }
     if (kind == Kind::Shape) if (auto s = tree.getChildWithName ("LfoShape"); s.isValid()) s.setProperty ("name", info.name, nullptr);
+    if (kind == Kind::FilterShape) if (auto s = tree.getChildWithName ("FilterShape"); s.isValid()) s.setProperty ("name", info.name, nullptr);
     if (! tree.hasType ("HypertranceSynth")) return false;
 
     if (kind == Kind::Patch)
     {
         const bool has = hasPattern (info), clears = ! has && proc.sequenceState().owned;
-        proc.beginEdit (! (has || clears)); proc.loadTree (tree, kind, unit); proc.presetName = info.name;
+        proc.beginEdit (has || clears ? Snapshot::everything : Snapshot::sound); proc.loadTree (tree, kind, unit); proc.presetName = info.name;
         if (has) loadSequence (info, tree); else if (clears) proc.clearSequence();
         proc.setSequenceOwned (has); return true;
     }
-    proc.beginEdit (kind != Kind::Seq);
+    proc.beginEdit (kind == Kind::Seq ? Snapshot::sequencer : Snapshot::sound);
     proc.loadTree (tree, kind, unit);
     if (kind == Kind::Seq) proc.markSequenceClean (info.name, SequenceFrom::library);
     return true;
@@ -351,11 +374,11 @@ bool PresetBank::loadPattern (const PresetInfo& patch)
 {
     juce::ValueTree tree; if (! patch.isFactory()) if (auto xml = juce::parseXML (patch.file)) tree = juce::ValueTree::fromXml (*xml);
     if (! hasPattern (patch) || (! patch.isFactory() && ! tree.isValid())) return false;
-    proc.beginEdit(); return loadSequence (patch, tree);
+    proc.beginEdit (Snapshot::sequencer); return loadSequence (patch, tree);
 }
 
 static void putSequence (juce::ValueTree&, const Processor&);
-static const juce::StringArray& kindIds() { static const juce::StringArray ids { "patch", "oscillators", "effects", "sequence", "effect", "project", "core", "sampler", "shape" }; return ids; }        // in the order of Kind
+static const juce::StringArray& kindIds() { static const juce::StringArray ids { "patch", "oscillators", "effects", "sequence", "effect", "project", "core", "sampler", "shape", "filterShape" }; return ids; }        // in the order of Kind
 
 // A .hrt file is XML. Its first line says what it is, which layout it has (kStateVersion) and what kind of preset is in it.
 static void head (juce::ValueTree& tree, Kind kind, const juce::String& name)

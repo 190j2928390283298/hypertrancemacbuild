@@ -49,6 +49,9 @@ Then rescan plugins in your DAW.
 | Modulate a knob by dragging | Drag the label of an LFO, an envelope or a macro, such as **L1** or **not used**, onto the knob. A macro's label is the line under its knob, or its name. The small tags on knobs can be dragged too. For a knob on another page, wait over that page's button on the way. Esc gives up |
 | Modulate a knob without leaving the page | Right-click it, then **Modulate with**. **Show in Matrix** jumps to its rows |
 | Assign a hardware knob | Right-click, then **MIDI learn**, and move the hardware control |
+| Send one source past the effects | **Core + FX** in the title of an oscillator or the sampler, **FX** beside the sub and the noise. A click changes it to **Direct out** |
+| Use a recorded space as a reverb | Drop a WAV or MP3 on a **Reverb** in the **Effects** tab |
+| Turn a sound into a filter | Drop a WAV or MP3 on a **Filter** in the **Effects** tab |
 | Import a wavetable | Drop a WAV on an oscillator display, or press **Edit** |
 | Reorder effects | Drag a window by its title bar |
 | Send a pattern to the DAW | Drag **Drag MIDI to DAW** onto a track |
@@ -85,7 +88,7 @@ The shape is stored with the sound and the project.
 
 ### Sampler
 
-The third sound source, next to the oscillators. Choose one of its own instruments from the menu, or drop audio files, a folder or an `.sfz` instrument on the waveform. It reads WAV, AIFF, FLAC and Ogg, and MP3 on Windows and Mac, where the system decodes it.
+The third sound source, next to the oscillators. Choose one of its own instruments from the menu, or drop audio files, a folder or an `.sfz` instrument on the waveform. It reads WAV, AIFF, FLAC, Ogg and MP3.
 
 - **One-shot** plays to the end, however briefly you press the key.
 - **Hold loop** repeats the part between the two violet markers until you let go. **X-fade** hides the seam.
@@ -127,6 +130,10 @@ Drag across the sphere. Left to right runs through four characters: **Hollow**, 
 
 The volume stays about the same wherever you are on the sphere. X, Y, Amount and Tune are targets in the Matrix, and every control can be automated. Switched off, it changes nothing and uses no CPU.
 
+### Direct Out
+
+Oscillator 1, oscillator 2, the sub, the noise and the sampler each choose their own way out. **Core + FX** is the usual path. **Direct out** skips Engine Core and every effect and joins the output just before the master volume. The source's own controls, the amp envelope, velocity and the two voice filters still shape it, so close neither filter if you want the source untouched. FM, sync and ring between the oscillators work as before, wherever each of them goes. You can switch while a note sounds, automate it, and it is saved with the sound.
+
 ### Effects in any unit
 
 The rack has ten units, A to J. Each can hold any effect, the same effect can be used several times, and a unit can be empty. The number in the title bar is the place in the signal, the letter in the display is the unit. When you change a unit's effect and change back, its settings return.
@@ -135,7 +142,29 @@ Every knob of every effect can be modulated. The LFOs and envelopes stay at the 
 
 The **Compressor** has three modes. **Classic** is one compressor for the whole sound. **Multiband** has one each for lows, mids and highs. **OTT** also lifts what is quiet in each band; **Depth** is all of it in one knob. **Bands** shows the controls of each band: how firmly it is compressed, its level, and where the bands meet. Those two points can also be dragged in the display, which shows what each band is doing.
 
-**EQ low**, **EQ mid** and **EQ high** in the **Reverb** shape the reverb alone. The dry sound is not touched.
+### The Filter effect
+
+The menu in the card has eighteen types: low-pass and high-pass at 12, 24 and 48 dB, band-pass, notch, peak, all-pass, ladder, two combs, and four that do more:
+
+- **Vowel** speaks. **Morph** moves from vowel to vowel.
+- **Morph** holds four filters of your choice, set in the four small menus. The **Morph** knob passes smoothly through them.
+- **Bands** has eight bands to raise or lower. Drag them in the display, or press **Bands** for knobs that can be modulated. **Freq** moves them all together, **Reso** makes them narrow and **Depth** scales them, down to nothing or up to twice as much.
+- **Shape** filters with a curve of any form. It holds two, A and B, and **Morph** moves between them. **Shift** slides the curve up and down the spectrum, **Depth** sets how strong it is and **Smooth** rounds it off.
+
+Press **Edit** on a Shape filter to draw a curve, lift or lower a region, smooth it, or import one from a recording. An import measures the average spectrum of the file, compares it with pink noise, and keeps the result as a curve: the audio itself is not stored. Your curves can be saved under a name and used in any project.
+
+### The Reverb effect
+
+**Classic** is the reverb of the earlier versions, unchanged. **Room**, **Hall**, **Plate**, **Chamber** and **Spring** each work in their own way, and so do **Shimmer**, **Gated**, **Bloom** and **Cloud**. One knob changes its name and its job with the type: Distance in a room, Tension in a spring, Scatter in a cloud.
+
+**Convolution** plays the sound through an impulse response, a recording of how a space or an object answers a click. There are ten built-in ones, made by the synth. Import your own from the menu, or drop a file on the card. Up to 12 seconds are used, at any sample rate, in mono or stereo. Drag the two markers in the display to trim it. **Early/tail** balances the first reflections against the rest. **Normalize** evens out the level of quiet and loud recordings, and **Reverse** plays the response backward. The menu can also play it on its own, replace it and remove it.
+
+The impulse response is saved with the sound, or only its location, as set in **Options** for samples. If a file cannot be found, the card says so, the dry sound plays on, and you can choose the file again.
+
+**EQ** on the card shows three bands with their two crossover points, the width and the output level. They shape the reverb alone, in every type. The dry sound is not touched.
+
+### Distortions
+
 
 There are seventeen kinds of distortion. The knobs change with the kind. All are matched in level, so switching compares the character and not the volume. Oversampling is set for each unit, up to 8x.
 
@@ -143,9 +172,9 @@ There are seventeen kinds of distortion. The knobs change with the kind. All are
 
 **Options** opens a window of its own. Each group says where its settings are kept: on this computer, with the sound, or with the project. **Starting sound** makes the present sound the one that Init and every new instance begin with.
 
-### Projects and presets from versions 1 to 12
+### Projects and presets from versions 1 to 14
 
-They sound as before, with one exception below. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets and projects saved with this version cannot be read correctly by older versions if they use anything new.
+They sound as before, with one exception below. Every source starts on **Core + FX**, the reverb on **Classic**, and the filter on the type it had. The ten effects are still where they were, under their old parameter names, and count as units A to J. Presets and projects saved with this version cannot be read correctly by older versions if they use anything new.
 
 Two things to know. Old projects open with the sequencer on **Continue**, which is how it always worked; new instances start on **Retrigger**. And the sequencer now has up to 64 steps instead of 32: if your DAW automates **Steps** itself, set that automation again.
 
@@ -211,6 +240,8 @@ A sound can have a sequence of its own. Such sounds have a small mark in the bro
 
 Undo brings back the sound and the sequence together.
 
+**Ctrl+Z** undoes, **Ctrl+Shift+Z** or **Ctrl+Y** redoes (**Cmd** on a Mac). In a DAW these keys belong to the plugin while your last click was in its window, and to the DAW after a click anywhere else. Every other shortcut stays with the DAW. Each edit of a pattern is a step of its own, and undoing it changes the notes and nothing else: not the switch that turned the sequencer on, not the zoom, not the playhead.
+
 ### Arranging presets
 
 Right-click a preset for **Rename**, **Export a copy**, **Delete** and **Move to**, and a category for **New**, **Rename** and **Delete**. Drag a preset up or down to change the order, or onto a category to move it there. This works for the built-in presets too: their files are never changed, only where they are shown, and **Move back** returns them. Built-in presets and categories cannot be renamed or deleted. Deleting a category of yours deletes no presets; they return to where they came from.
@@ -242,18 +273,18 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/Params.h` | Every parameter: ID, name, range, default |
 | `Source/FxSpec.h` | Every effect and its controls, and the kinds of distortion |
 | `Source/Prefs.*` | Settings of this computer, shared by all instances |
-| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `Effects.*` the rack, `Sampler.*` the sampler, `LfoShape.h` the drawn shapes |
+| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `FilterFx.*` the Filter effect, `FilterShape.*` its curves, `Reverbs.*` the reverbs, `Convolver.*` the convolution, `Effects.*` the rack, `Sampler.*` the sampler, `LfoShape.h` the drawn shapes |
 | `Source/Samples.*` | Reading sample files, spreading them over the keys, storing them, and the instruments made by the synth |
 | `Source/PluginProcessor.*` | Host connection, saved state, undo, MIDI learn |
-| `Source/ui/HostKeys.*` | Gives the computer keyboard back to the DAW |
+| `Source/ui/HostKeys.*` | Gives the computer keyboard back to the DAW, all but the Undo keys (`KeyHook.h` on Windows) |
 | `Source/Routing.*` | Connecting, moving and removing modulation routes. Every view uses it |
 | `Source/Presets.*`, `FactoryPresets.h` | Preset files, the built-in sounds and the built-in patterns |
 | `Source/Organiser.*` | Your categories and the order of presets |
 | `Source/IntroSound.*` | Intro sound effects, generated in code |
-| `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*` `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
+| `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*`, `CurveEditor.*` (filter curves and impulse responses), `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
 | `Assets/` | Fonts and rendered artwork embedded in the plugin |
 | `Artwork/` | Scripts that made them: `make_font.py` (bitmap font), `render.py` and `finish.py` (chrome artwork, needs Blender's `bpy` module). Not needed to build |
-| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` to `Version13.h` what those versions changed |
+| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` to `Version15.h` what those versions changed |
 
 To add a parameter, add a field and one line in `Params.h`. It then appears in the host, presets and undo automatically.
 
@@ -261,7 +292,8 @@ User presets are stored in `HypertranceSynth/Presets` inside your user applicati
 
 ## Before you release it
 
+- MP3 files are read with the decoder in JUCE, which is switched on by `JUCE_USE_MP3AUDIOFORMAT`. JUCE asks you to check for yourself whether you need a license for MP3. Set it to 0 to leave MP3 out.
 - Change the manufacturer and plugin codes (`Hypr`, `Ht99`) and the bundle ID to your own, in both `CMakeLists.txt` and the `.jucer` file. Changing them later breaks saved projects.
 - "Hypertrance" is also the name of nuphory's collective and sample packs, so consider a different product name.
-- Check which JUCE licence applies to you.
+- Check which JUCE license applies to you.
 - Orbitron is under the SIL Open Font License. Keep `Assets/OFL-Orbitron.txt` with it. The Hyper Pixel font and all artwork were made for this project.

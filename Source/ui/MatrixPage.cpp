@@ -131,7 +131,16 @@ void PatchBay::sync (bool settled)
         if (! c.on || settled) { c.rope.reset (a, b, slackOf (i), settled); c.on = true; }
         else { c.rope.setSlack (slackOf (i)); c.rope.setEnds (a, b); }
         if (c.src != r.src || c.dst != r.dst) { c.src = r.src; c.dst = r.dst; repaint(); }
+        if (! juce::approximatelyEqual (c.amt, r.amt)) { c.amt = r.amt; amountMoved (i); }
+        if (c.pol != r.pol || c.via != r.via) { c.pol = r.pol; c.via = r.via; dirty (c.rope.bounds().expanded (3)); if (i == selection.slot) dirty (kStrip); }
     }
+}
+
+juce::Rectangle<float> PatchBay::tagArea (int i) const { return juce::Rectangle<float> (54, 30).withCentre (cables[(size_t) i].rope.at (tagAt (i)) + Point (1, 1)); }
+void PatchBay::amountMoved (int i)
+{
+    dirty (tagArea (i)); if (i == selection.slot) dirty (kStrip);
+    if (const int s = cables[(size_t) i].src; std::abs (sourceLevel[(size_t) s]) > 0.003f) dirty (cables[(size_t) i].rope.bounds().expanded (3));      // the light in it is scaled by the amount
 }
 
 void PatchBay::settle()
@@ -475,12 +484,12 @@ void PatchBay::mouseDrag (const juce::MouseEvent& e)
     {
         auto* p = ui.proc.apvts.getParameter (routing::id (grabbed, "amt"));
         const float amt = juce::jlimit (-1.0f, 1.0f, depthStart - (float) e.getDistanceFromDragStartY() / (e.mods.isShiftDown() ? 700.0f : 140.0f));
-        p->setValueNotifyingHost (p->convertTo0to1 (std::abs (amt) < 0.012f ? 0.0f : amt));
+        // Most movements of the mouse are smaller than a step, or go sideways: the host only hears of an amount that is new
+        if (const float to = p->convertTo0to1 (std::abs (amt) < 0.012f ? 0.0f : amt); ! juce::approximatelyEqual (to, p->getValue())) { p->setValueNotifyingHost (to); cables[(size_t) grabbed].amt = routing::get (ui.proc, grabbed).amt; amountMoved (grabbed); }
         auto& c = cables[(size_t) grabbed];                                // the cable gives a little under the finger
         const int node = juce::jlimit (2, Rope::kNodes - 3, juce::roundToInt (grabT * (Rope::kNodes - 1)));
         const float give = juce::jlimit (-26.0f, 26.0f, (float) e.getDistanceFromDragStartY() * 0.30f);
         c.rope.pull (node, e.mouseDownPosition + Point (0, give));
-        dirty (kStrip);
     }
 }
 
@@ -588,8 +597,6 @@ void PatchBay::refreshStrip()
     const auto r = routing::get (ui.proc, selection.slot);
     polarity.setButtonText (r.isBipolar() ? "Bipolar" : "Unipolar");
     invert.setToggleState (r.amt < 0, juce::dontSendNotification);
-    static const auto same = [] (float a, float b) { return std::abs (a - b) < 0.0005f; };
-    if (const float now = r.amt + (float) r.via * 10 + (float) r.pol * 1000; ! same (now, (float) getProperties().getWithDefault ("shown", 0.0f))) { getProperties().set ("shown", now); repaint(); }
 }
 void PatchBay::focusDestination (int dest) { focus = { false, jackOf (dest) }; selection.set (topCableAt (focus)); repaint(); }
 
@@ -631,6 +638,7 @@ void PatchBay::paintJacks (juce::Graphics& g)
     auto ring = [&g] (Point c, juce::Colour col, float thick) { g.setColour (col); g.drawEllipse (juce::Rectangle<float> (kJack - 3, kJack - 3).withCentre (c), thick); };
     auto meter = [&g] (juce::Rectangle<float> r, float v, bool both)
     {
+        if (! g.clipRegionIntersects (r.expanded (2).getSmallestIntegerContainer())) return;
         g.setColour (shade); g.fillRect (r.expanded (1));
         g.setColour (cobaltLo.withAlpha (0.8f)); g.fillRect (r);
         const float zero = both ? r.getCentreX() : r.getX(), w = v * (both ? r.getWidth() * 0.5f : r.getWidth());
@@ -649,6 +657,7 @@ void PatchBay::paintJacks (juce::Graphics& g)
             return;
         }
         const float over = lights.aim (socketKey (j), j == lit ? 1.0f : 0.0f), spark = lights.get (200 + socketKey (j));
+        if (! g.clipRegionIntersects (juce::Rectangle<float> (kJack * 2, kJack * 2).withCentre (c).getSmallestIntegerContainer())) return;
         if (patched) ring (c, col, 2.2f);
         if (over > 0) ring (c, wellInk.withMultipliedAlpha (over), 2);
         if (spark > 0) { light::bloom (g, c, kJack * 0.9f, col, 0.8f * spark); g.setColour (col.withAlpha (spark)); g.drawEllipse (juce::Rectangle<float> (kJack, kJack).withCentre (c).expanded (kJack * 0.4f * (1 - spark)), 2.0f); }      // contact
@@ -753,6 +762,73 @@ void PatchBay::paintStrip (juce::Graphics& g)
     drawText (g, messageTicks > 0 ? message : "Drag from an output to an input. Click a cable to select it.", low, 10, messageTicks > 0 ? violet : ice, juce::Justification::centredLeft);
 }
 
+// ------ Pictures of what does not change from one frame to the next
+// They are made for the pixels of the screen, corner included, so that a copy looks exactly like drawing it again.
+float PatchBay::pixels (const juce::Graphics& g, Point& phase) const
+{
+    const float s = juce::jlimit (1.0f, 4.0f, g.getInternalContext().getPhysicalPixelScaleFactor()); auto* top = getTopLevelComponent();
+    const auto corner = top->getLocalPoint (this, Point()); const float across = top->getLocalPoint (this, Point (1000, 0)).x - corner.x, k = across > 0 ? s * 1000 / across : s;
+    auto part = [k] (float v) { const float x = v * k, f = x - std::floor (x); return f < 0.002f || f > 0.998f ? 0.0f : f; };
+    phase = { part (corner.x), part (corner.y) }; return s;
+}
+void PatchBay::paintPieces (juce::Graphics& g, const std::vector<Still::Piece>& pieces, float scale, juce::Rectangle<int> clip)
+{
+    g.setOpacity (1); for (const auto& p : pieces) if (clip.intersects (p.area)) g.drawImageTransformed (p.image, juce::AffineTransform::translation (p.at).scaled (1 / scale));
+}
+void PatchBay::makeStill (int slot, juce::Colour colour, float e, bool lit, float s, Point phase)
+{
+    const auto& rope = cables[(size_t) slot].rope; auto& q = stills[(size_t) slot];
+    q.body.clear(); q.plugs.clear(); q.shape = rope.nodes(); q.colour = colour; q.strength = e; q.lit = lit; q.scale = s; q.phase = phase;
+    // Pixels of the screen that belong to an area of ours, and back
+    auto grid = [&] (juce::Rectangle<float> r) { return (r * s + phase).getSmallestIntegerContainer(); };
+    auto draw = [&] (juce::Rectangle<int> px, const std::function<void (juce::Graphics&)>& f)
+    {
+        juce::Image i (juce::Image::ARGB, px.getWidth(), px.getHeight(), true); juce::Graphics g (i);
+        g.addTransform (juce::AffineTransform::scale (s).translated (phase.x - (float) px.getX(), phase.y - (float) px.getY())); f (g); return i;
+    };
+    auto keep = [&] (std::vector<Still::Piece>& to, const juce::Image& i, juce::Rectangle<int> px)
+    {
+        const auto at = px.getPosition().toFloat() - phase; to.push_back ({ i, at, (juce::Rectangle<float> (at.x, at.y, (float) px.getWidth(), (float) px.getHeight()) / s).getSmallestIntegerContainer() });
+    };
+    // The cable, cut into upright strips that are only as high as the cable is there. Shadow and glow reach a few pixels further
+    const auto all = grid (rope.path().getBounds().expanded (9, 9).withTrimmedRight (-4).withTrimmedBottom (-6)); const auto whole = draw (all, [&] (juce::Graphics& g) { paintCable (g, rope, colour, e, lit); });
+    constexpr int kWide = 48; const int columns = (all.getWidth() + kWide - 1) / kWide; std::vector<juce::Range<float>> reach ((size_t) columns); std::vector<bool> used ((size_t) columns, false);
+    for (int k = 0; k <= 400; ++k)
+    {
+        const auto at = rope.at ((float) k / 400) * s + phase; const int from = juce::jlimit (0, columns - 1, (int) std::floor (at.x - 10 * s - (float) all.getX()) / kWide), to = juce::jlimit (0, columns - 1, (int) std::floor (at.x + 14 * s - (float) all.getX()) / kWide);
+        const juce::Range<float> high (at.y - 12 * s, at.y + 18 * s); for (int c = from; c <= to; ++c) { reach[(size_t) c] = used[(size_t) c] ? reach[(size_t) c].getUnionWith (high) : high; used[(size_t) c] = true; }
+    }
+    for (int c = 0; c < columns; ++c) if (used[(size_t) c])
+    {
+        const auto px = juce::Rectangle<int> (all.getX() + c * kWide, (int) std::floor (reach[(size_t) c].getStart()), kWide, (int) std::ceil (reach[(size_t) c].getLength()) + 1).getIntersection (all); if (px.isEmpty()) continue;
+        juce::Image i (juce::Image::ARGB, px.getWidth(), px.getHeight(), true); { juce::Graphics g (i); g.drawImageAt (whole, all.getX() - px.getX(), all.getY() - px.getY()); } keep (q.body, i, px);
+    }
+    const std::pair<Point, Point> ends[] = { { rope.nodes().front(), rope.at (0.09f) }, { rope.nodes().back(), rope.at (0.91f) } };
+    for (const auto& [at, towards] : ends)
+    {
+        const auto tip = at + (towards - at) * (33.0f / juce::jmax (1.0f, towards.getDistanceFrom (at))); const auto px = grid (juce::Rectangle<float> (at, tip).expanded (12));
+        keep (q.plugs, draw (px, [&, from = at, to = towards] (juce::Graphics& g) { paintPlug (g, from, to, colour, e); }), px);
+    }
+}
+// Socket names are printed again over the cables, so a busy bay stays readable
+void PatchBay::paintNames (juce::Graphics& g, float s, Point phase)
+{
+    std::bitset<kNumSources + kNumDests> on; for (const auto& c : cables) if (c.on) { on.set ((size_t) c.src); on.set ((size_t) (kNumSources + jackOf (c.dst))); }
+    if (labels.image.isNull() || on != labels.on || ! juce::approximatelyEqual (labels.scale, s) || labels.phase != phase)
+    {
+        labels = { juce::Image (juce::Image::ARGB, juce::roundToInt ((float) getWidth() * s) + 1, juce::roundToInt ((float) getHeight() * s) + 1, true), s, phase, on };
+        juce::Graphics to (labels.image); to.addTransform (juce::AffineTransform::scale (s).translated (phase));
+        auto name = [&to] (const juce::String& t, juce::Rectangle<float> r, bool lit, juce::Justification j)
+        {
+            for (const auto& o : { Point (1, 0), Point (-1, 0), Point (0, 1), Point (0, -1), Point (1, 1) }) drawText (to, t, r + o, 10, wellHalo, j, lit);
+            drawText (to, t, r, 10, lit ? wellInk : wellLabel, j, lit);
+        };
+        for (int k = 1; k < kNumSources; ++k) name (choices::sources()[k], juce::Rectangle<float> (74, 12).withCentre (outputJack (k) - Point (0, 24)), on[(size_t) k], juce::Justification::centred);
+        for (int d = 1; d < kNumJacks; ++d)   name (shortName (d), juce::Rectangle<float> (narrow (d) ? 18.0f : d >= dCoreX && d != dLfo3 ? 44.0f : 56.0f, 12).withPosition (inputJack (d) + Point (19, narrow (d) ? -7.0f : -11.0f)), on[(size_t) (kNumSources + d)], juce::Justification::centredLeft);
+    }
+    g.setOpacity (1); g.drawImageTransformed (labels.image, juce::AffineTransform::translation (-phase).scaled (1 / s));
+}
+
 void PatchBay::paint (juce::Graphics& g)
 {
     backdrop.draw (g, *this, [this] (juce::Graphics& b) { paintBackground (b); });
@@ -762,6 +838,8 @@ void PatchBay::paint (juce::Graphics& g)
     const auto clip = g.getClipBounds();
     const auto strip = kStrip.withHeight (selection.slot >= 0 && mode != Mode::plugging ? kStrip.getHeight() : 44.0f);
     if (clip.toFloat().intersects (strip)) { lcd (g, strip); glass (g, strip); }
+
+    Point phase; const float scale = pixels (g, phase); int made = 0;
 
     // Selected and hovered cables are drawn last, so they sit on top of the bundle.
     std::array<int, kNumMatrix> order; int n = 0;
@@ -775,24 +853,18 @@ void PatchBay::paint (juce::Graphics& g)
         if ((mode == Mode::plugging && i == grabbed) || ! clip.intersects (areaOf (c.rope))) continue;
         const float e = lights.aim (500 + i, emphasis (i), motion::kHoverIn, motion::kHoverOut);
         const auto col = cableColour (c.src);
-        paintCable (g, c.rope, col, e, i == selection.slot || i == hoverCable);
+        const bool lit = i == selection.slot || i == hoverCable; auto& still = stills[(size_t) i]; bool ready = ! drawAlways && still.shows (c.rope, col, e, lit, scale, phase);
+        // Its picture is made when it neither moves nor changes its light. A few in each frame, so that no frame waits for all of them
+        if (! ready && ! drawAlways && c.rope.asleep() && juce::approximatelyEqual (e, emphasis (i)) && made < 3) { makeStill (i, col, e, lit, scale, phase); ++made; ready = true; }
+        if (ready) paintPieces (g, still.body, scale, clip); else paintCable (g, c.rope, col, e, lit);
         paintSignal (g, i, e);
+        if (ready) { paintPieces (g, still.plugs, scale, clip); continue; }
         paintPlug (g, c.rope.nodes().front(), c.rope.at (0.09f), col, e);
         paintPlug (g, c.rope.nodes().back(), c.rope.at (0.91f), col, e);
     }
-    // Socket names are printed again over the cables, so a busy bay stays readable
-    auto name = [&g] (const juce::String& s, juce::Rectangle<float> r, bool on, juce::Justification j)
-    {
-        if (! g.clipRegionIntersects (r.expanded (2).getSmallestIntegerContainer())) return;
-        for (const auto& o : { Point (1, 0), Point (-1, 0), Point (0, 1), Point (0, -1), Point (1, 1) }) drawText (g, s, r + o, 10, wellHalo, j, on);
-        drawText (g, s, r, 10, on ? wellInk : wellLabel, j, on);
-    };
-    bool srcOn[kNumSources] = {}, dstOn[kNumDests] = {};
-    for (const auto& c : cables) if (c.on) srcOn[c.src] = dstOn[jackOf (c.dst)] = true;
-    for (int s = 1; s < kNumSources; ++s) name (choices::sources()[s], juce::Rectangle<float> (74, 12).withCentre (outputJack (s) - Point (0, 24)), srcOn[s], juce::Justification::centred);
-    for (int d = 1; d < kNumJacks; ++d)   name (shortName (d), juce::Rectangle<float> (narrow (d) ? 18.0f : d >= dCoreX && d != dLfo3 ? 44.0f : 56.0f, 12).withPosition (inputJack (d) + Point (19, narrow (d) ? -7.0f : -11.0f)), dstOn[d], juce::Justification::centredLeft);
+    paintNames (g, scale, phase);
 
-    for (int k = 0; k < n; ++k) if (mode != Mode::plugging) paintTag (g, order[(size_t) k], lights.get (500 + order[(size_t) k]));
+    for (int k = 0; k < n; ++k) if (mode != Mode::plugging && clip.toFloat().intersects (tagArea (order[(size_t) k]))) paintTag (g, order[(size_t) k], lights.get (500 + order[(size_t) k]));
 
     if (clip.toFloat().intersects (strip)) paintStrip (g);
 
@@ -906,6 +978,7 @@ void RouterPanel::paint (juce::Graphics& g)
     {
         const auto c = cell (i).toFloat();
         const float chosen = lights.aim (i, i == selection.slot ? 1.0f : 0.0f);
+        if (! g.clipRegionIntersects (cell (i).expanded (3))) continue;
         if (chosen > 0) { g.setColour (volt.withAlpha (0.42f * chosen)); g.fillRect (c.expanded (1)); g.setColour (hot.withMultipliedAlpha (chosen)); g.drawRect (c.expanded (2), 1.0f); }
         if (slot[i].shownSource > 0) { g.setColour (cableColour (slot[i].shownSource)); g.fillRect (c.getX() + 78, c.getY() + 2, 8.0f, 8.0f); g.setColour (juce::Colours::white.withAlpha (0.8f)); g.drawRect (c.getX() + 78, c.getY() + 2, 8.0f, 8.0f, 1.0f); }
         drawText (g, juce::String (i + 1).paddedLeft ('0', 2), { c.getX() + 90, c.getY() + 1, 26, 10 }, 10, hot, juce::Justification::centred, true);

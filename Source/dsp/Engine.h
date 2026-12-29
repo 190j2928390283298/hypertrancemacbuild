@@ -26,6 +26,9 @@ struct Voice
     double lfoCycles[3] = {};
     float lfoTime = 0, master = 0, subPhase = 0, noiseState = 0;
     float phase[2][kMaxUnison] = {}, drift[2] = {};
+    float direct[5] = { -1, 0, 0, 0, 0 }; // osc1, osc2, sub, noise, sampler: 0 on the way through Core and the effects, 1 straight to the output. The first below 0: a new voice
+    int directRest = 0;                   // for how long the filters below still ring after the last source has gone back
+    Filter directFilter[2];               // for what goes straight out, when something else goes through the effects
     float gain[5] = { 0, 0, 0, 0, -1 };   // osc1, osc2, sub, noise, amp (ramped); amp < 0 marks a new voice
     float syncDelay[2] = {};              // one-sample delay used by the hard-sync polyBLEP
     Filter filter[2];
@@ -53,7 +56,8 @@ public:
     void audition (int note, float vel, const Patch&);
     void endAudition();
     void fitVoices (const Patch&);        // after a change of patch: held notes beyond the new voice limit stop, newest first to stay
-    void render (float* left, float* right, int numSamples, const Patch&,
+    // `straight`: two more channels for the sources that go straight to the output. Returns true if anything was added to them
+    bool render (float* left, float* right, float* const* straight, int numSamples, const Patch&,
                  const Wavetable& t1, const Wavetable& t2, double bpm, double ppq, bool playing);
 
     float liveMod (int dest) const { return live[(size_t) dest].load (std::memory_order_relaxed); }
@@ -100,7 +104,8 @@ private:
     static SampleVoice::Moves smpMoves (const float* mod);
     void allOff (bool kill);
     void computeMods (const Voice*, const Patch&, float* dest, float* sources = nullptr) const;
-    void renderVoice (Voice&, float* left, float* right, int n, const Patch&,
+    bool straightUsed = false;
+    void renderVoice (Voice&, float* left, float* right, float* straightL, float* straightR, int n, const Patch&,
                       const Wavetable&, const Wavetable&, double bpm);
 };
 } // namespace ht

@@ -97,7 +97,7 @@ void SettingsPanel::toggle (const juce::String& label, const juce::String& help,
 {
     auto b = std::make_unique<juce::ToggleButton>(); auto* raw = b.get(); b->setWantsKeyboardFocus (false); b->getProperties().set ("inWell", true);
     b->onClick = [raw, set] { set (raw->getToggleState()); raw->setButtonText (raw->getToggleState() ? "On" : "Off"); };
-    auto& r = add (label, help, std::move (b), 56);
+    auto& r = add (label, help, std::move (b), 180);       // begins where the lists begin
     r.refresh = [raw, get] { const bool on = get(); raw->setToggleState (on, juce::dontSendNotification); raw->setButtonText (on ? "On" : "Off"); };
     if (local) r.reset = [set, def] { set (def); };
     r.refresh();

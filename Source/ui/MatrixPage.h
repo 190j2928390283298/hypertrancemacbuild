@@ -4,6 +4,7 @@
 #pragma once
 #include "MatrixList.h"
 #include "Rope.h"
+#include <bitset>
 
 namespace ht
 {
@@ -28,6 +29,10 @@ public:
     void focusDestination (int dest);
     void settle();                                        // skip straight to rest, for page changes and screenshots
 
+    using Point = juce::Point<float>;
+    bool drawAlways = false;                              // for tests: no pictures
+    int stillCables() const { int n = 0; for (int i = 0; i < kNumMatrix; ++i) n += cables[(size_t) i].on && ! stills[(size_t) i].body.empty(); return n; }
+
     // Geometry, shared with the tests
     static juce::Point<float> outputJack (int source);
     static juce::Point<float> inputJack (int dest);
@@ -43,6 +48,16 @@ private:
         bool on = false;
         int src = 0, dst = 0;
         juce::Rectangle<int> drawn;                       // area to repaint when it moves
+        float amt = 0; int pol = 0, via = 0;              // as last shown
+    };
+    // A cable that hangs still is drawn once, into narrow upright pictures that lie side by side, and copied from then on.
+    // Drawing one takes about nine wide strokes, and a moving cable has all the others behind it in every frame.
+    struct Still
+    {
+        struct Piece { juce::Image image; juce::Point<float> at; juce::Rectangle<int> area; };       // at: in pixels. area: what it covers of this component
+        std::vector<Piece> body, plugs;
+        std::array<Point, Rope::kNodes> shape; juce::Colour colour; float strength = -1, scale = 0; bool lit = false; Point phase;
+        bool shows (const Rope& r, juce::Colour c, float e, bool l, float s, Point ph) const { return ! body.empty() && lit == l && colour == c && juce::approximatelyEqual (strength, e) && juce::approximatelyEqual (scale, s) && phase == ph && shape == r.nodes(); }
     };
     struct Ghost { Rope rope; juce::Colour colour; float life = 1; bool falling = true; juce::Point<float> home; juce::Rectangle<int> drawn; };
     struct Jack { bool output = false; int index = 0; bool valid() const { return index > 0; } bool operator== (const Jack& o) const { return output == o.output && index == o.index; } };
@@ -52,6 +67,8 @@ private:
     MatrixSelection& selection;
     theme::Backdrop backdrop;
     std::array<Cable, kNumMatrix> cables;
+    std::array<Still, kNumMatrix> stills;
+    struct Names { juce::Image image; float scale = 0; Point phase; std::bitset<kNumSources + kNumDests> on; } labels;      // the socket names, which lie over the cables
     std::vector<Ghost> ghosts;
     std::array<std::array<float, kHistory>, kNumSources> history {};
     std::array<float, kNumSources> sourceLevel {};
@@ -106,6 +123,12 @@ private:
     void dirty (juce::Rectangle<float>);
     juce::Rectangle<int> areaOf (const Rope&) const;
 
+    float pixels (const juce::Graphics&, Point& phase) const;        // screen pixels for one of ours, and where our corner lies between them
+    void makeStill (int slot, juce::Colour, float strength, bool lit, float scale, Point phase);
+    static void paintPieces (juce::Graphics&, const std::vector<Still::Piece>&, float scale, juce::Rectangle<int> clip);
+    void paintNames (juce::Graphics&, float scale, Point phase);
+    juce::Rectangle<float> tagArea (int slot) const;
+    void amountMoved (int slot);                          // repaints what shows it, and nothing else
     void paintBackground (juce::Graphics&);
     void paintJacks (juce::Graphics&);
     void paintStrip (juce::Graphics&);

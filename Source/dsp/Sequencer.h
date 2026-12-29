@@ -30,12 +30,8 @@ struct Pattern
 
     Pattern() { clear(); }
     float get (int lane, int step) const { return cell[lane][step].load (std::memory_order_relaxed); }
-    void set (int lane, int step, float v)
-    {
-        const auto& i = laneInfo (lane);
-        v = juce::jlimit (i.min, i.max, v);
-        cell[lane][step].store (i.whole ? std::round (v) : v, std::memory_order_relaxed);
-    }
+    static float fit (int lane, float v) { const auto& i = laneInfo (lane); v = juce::jlimit (i.min, i.max, v); return i.whole ? std::round (v) : v; }      // what a value becomes when it is stored
+    void set (int lane, int step, float v) { cell[lane][step].store (fit (lane, v), std::memory_order_relaxed); }
     void clear() { for (int l = 0; l < kNumLanes; ++l) for (int s = 0; s < kMaxSteps; ++s) set (l, s, laneInfo (l).def); }
     Values values() const { Values v; for (int l = 0; l < kNumLanes; ++l) for (int s = 0; s < kMaxSteps; ++s) v[(size_t) l][(size_t) s] = get (l, s); return v; }
     void assign (const Values& v) { for (int l = 0; l < kNumLanes; ++l) for (int s = 0; s < kMaxSteps; ++s) set (l, s, v[(size_t) l][(size_t) s]); }

@@ -32,6 +32,14 @@
 <FILE id="mcphai" name="Distortion.cpp" compile="1" resource="0" file="Source/dsp/Distortion.cpp"/>
 <FILE id="npmdid" name="Core.cpp" compile="1" resource="0" file="Source/dsp/Core.cpp"/>
 <FILE id="cmmdbk" name="Core.h" compile="0" resource="0" file="Source/dsp/Core.h"/>
+<FILE id="v14d00" name="Convolver.cpp" compile="1" resource="0" file="Source/dsp/Convolver.cpp"/>
+<FILE id="v14d01" name="Convolver.h" compile="0" resource="0" file="Source/dsp/Convolver.h"/>
+<FILE id="v14d02" name="FilterFx.cpp" compile="1" resource="0" file="Source/dsp/FilterFx.cpp"/>
+<FILE id="v14d03" name="FilterFx.h" compile="0" resource="0" file="Source/dsp/FilterFx.h"/>
+<FILE id="v14d04" name="FilterShape.cpp" compile="1" resource="0" file="Source/dsp/FilterShape.cpp"/>
+<FILE id="v14d05" name="FilterShape.h" compile="0" resource="0" file="Source/dsp/FilterShape.h"/>
+<FILE id="v14d06" name="Reverbs.cpp" compile="1" resource="0" file="Source/dsp/Reverbs.cpp"/>
+<FILE id="v14d07" name="Reverbs.h" compile="0" resource="0" file="Source/dsp/Reverbs.h"/>
 <FILE id="lfoshp" name="LfoShape.h" compile="0" resource="0" file="Source/dsp/LfoShape.h"/>
 <FILE id="samdsp" name="Sampler.cpp" compile="1" resource="0" file="Source/dsp/Sampler.cpp"/>
 <FILE id="samdsh" name="Sampler.h" compile="0" resource="0" file="Source/dsp/Sampler.h"/>
@@ -50,6 +58,7 @@
 <FILE id="mmeppd" name="Intro.h" compile="0" resource="0" file="Source/ui/Intro.h"/>
 <FILE id="hkcppa" name="HostKeys.cpp" compile="1" resource="0" file="Source/ui/HostKeys.cpp"/>
 <FILE id="hkhdra" name="HostKeys.h" compile="0" resource="0" file="Source/ui/HostKeys.h"/>
+<FILE id="kyhkha" name="KeyHook.h" compile="0" resource="0" file="Source/ui/KeyHook.h"/>
 <FILE id="opbfel" name="Light.h" compile="0" resource="0" file="Source/ui/Light.h"/>
 <FILE id="fbigkl" name="Motion.cpp" compile="1" resource="0" file="Source/ui/Motion.cpp"/>
 <FILE id="kkfied" name="Motion.h" compile="0" resource="0" file="Source/ui/Motion.h"/>
@@ -64,6 +73,8 @@
 <FILE id="dbdhhd" name="OscPage.h" compile="0" resource="0" file="Source/ui/OscPage.h"/>
 <FILE id="hcpgec" name="CorePage.cpp" compile="1" resource="0" file="Source/ui/CorePage.cpp"/>
 <FILE id="bpgeoo" name="CorePage.h" compile="0" resource="0" file="Source/ui/CorePage.h"/>
+<FILE id="v14u01" name="CurveEditor.cpp" compile="1" resource="0" file="Source/ui/CurveEditor.cpp"/>
+<FILE id="v14u02" name="CurveEditor.h" compile="0" resource="0" file="Source/ui/CurveEditor.h"/>
 <FILE id="lfoedc" name="LfoEditor.cpp" compile="1" resource="0" file="Source/ui/LfoEditor.cpp"/>
 <FILE id="lfoedh" name="LfoEditor.h" compile="0" resource="0" file="Source/ui/LfoEditor.h"/>
 <FILE id="menucp" name="Menu.cpp" compile="1" resource="0" file="Source/ui/Menu.cpp"/>
@@ -189,5 +200,5 @@
 <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
 <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
 </MODULES>
-<JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_WEB_BROWSER="0"/>
+<JUCEOPTIONS JUCE_USE_MP3AUDIOFORMAT="1" JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_WEB_BROWSER="0"/>
 </JUCERPROJECT>

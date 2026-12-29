@@ -81,6 +81,7 @@ private:
 };
 Feel& feel (juce::Component&);                        // lives as long as the component
 void fade (juce::Component&, float alpha);            // instead of setAlpha
+void keepPicture (juce::Component&);                  // draws it once and copies it until it changes
 void rest (juce::Component& root);                    // for a page that is about to be shown: start from the present state
 
 class Cells : private Client

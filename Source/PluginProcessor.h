@@ -1,6 +1,7 @@
 // Host-facing class: parameters, state, undo, MIDI learn, and the audio graph
 //   MIDI -> Sequencer -> Engine (oversampled) -> HalfBand -> EngineCore -> FxChain -> output
-// EngineCore can also sit after the effects.
+// EngineCore can also sit after the effects. Sources set to Direct Out leave the engine by a second pair of channels that
+// joins the rest just before the volume.
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -9,6 +10,7 @@
 #include "dsp/Core.h"
 #include "dsp/Effects.h"
 #include "dsp/Engine.h"
+#include "dsp/FilterShape.h"
 #include "dsp/LfoShape.h"
 #include "dsp/Sequencer.h"
 
@@ -19,9 +21,18 @@ namespace ht
 // project file. FxUnit covers one effect, chosen by its prefix. When it is not in its home unit, the unit's number
 // follows after an @, as in "fx_dly_@0". Core is Engine Core.
 // Sampler is the sampler with its samples. Shape is one drawn LFO shape; the unit is the number of the LFO, "1" to "3".
-// The layout of what is saved, in projects and presets. 1: up to version 11 of the synth. 2: effects units with twenty controls, .hrt files
-constexpr int kStateVersion = 2;
-enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core, Sampler, Shape };
+// FilterShape is one curve of a filter effect; the unit is the number of the unit and 0 for shape A or 1 for B, as in "2:0".
+// The layout of what is saved, in projects and presets. 1: up to version 11 of the synth. 2: effects units with twenty controls, .hrt files.
+// 3: version 14, more types for the filter and the reverb, filter shapes and impulse responses
+constexpr int kStateVersion = 3;
+enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core, Sampler, Shape, FilterShape };
+
+// What an effects unit works with besides its controls. It stays with the unit while the effect in it changes.
+struct UnitFiles
+{
+    FilterShape::Ptr shape[2];           // of the filter's Shape type; never null in the processor
+    SampleSet::Ptr impulse;              // of the reverb's Convolution type: a set with one zone, or null. If its sample is null, its file is missing
+};
 
 // Where the pattern in the sequencer comes from. A sequence saved with a sound belongs to it: loading the sound brings it,
 // and leaving the sound for one without a sequence clears it. Any other pattern is a working pattern and stays while sounds change.
@@ -44,8 +55,10 @@ struct Snapshot
     juce::String userName[2], presetName;
     LfoShape shapes[3];
     SampleSet::Ptr samples;
+    std::array<UnitFiles, kNumFx> files;
     SequenceState sequence;
-    bool soundOnly = false;             // taken before a sound change: going back leaves the sequencer alone
+    // What the step changed, and so what going back restores. Everything else stays as it is by then
+    enum Scope { everything, sound, sequencer, notes } scope = everything;      // sound: all but the sequencer. sequencer: its settings and notes. notes: the pattern alone
 };
 
 class Processor : public juce::AudioProcessor,
@@ -108,6 +121,20 @@ public:
     void setFx (int unit, int fxId);                      // one undo step. Settings are remembered per unit and effect, so changing back restores them
     void setDistortionType (int unit, int type);          // also gives the type's own controls their defaults
     void setCompressorMode (int unit, int mode);          // CompMode
+    void setFilterType (int unit, int type);              // FilterFxType. Brings a cutoff that suits the type if it was still where it started
+    void setReverbType (int unit, int type);              // ReverbType. Also gives its Character knob its default, and Convolution something to work with
+    int variantOf (int unit) const;                       // the type or mode of an effect whose controls depend on it, or -1
+
+    // Curves and impulse responses. Not undo steps by themselves: call beginEdit() first
+    const UnitFiles& unitFiles (int unit) const           { return files[(size_t) unit]; }
+    void setFilterShape (int unit, int which, FilterShape);
+    void setImpulse (int unit, SampleSet::Ptr);
+    void setUnitFiles (int unit, const UnitFiles&);
+    static juce::Result readImpulse (const juce::File&, SampleSet::Ptr&, juce::String& remark);          // WAV, MP3 and whatever else can be decoded
+    static juce::Result readFilterShape (const juce::File&, FilterShape&);
+    juce::String impulseTrouble (int unit) const;         // why the convolution makes no sound, or nothing
+    void previewImpulse (int unit);                       // plays it once, past everything else
+
     juce::String destName (int dest) const;               // of a target of the router, as it is at the moment: "EQ low", "Reverb mix (C)"
     juce::String fxId (int unit, int control) const;      // parameter that currently holds this control
     juce::String fxOnId (int unit) const;
@@ -152,11 +179,14 @@ public:
     void randomise (Kind);
 
     // --- Undo ---
-    void beginEdit (bool soundOnly = false);              // call before any change that should be undoable
+    void beginEdit (Snapshot::Scope = Snapshot::everything);              // call before any change that should be undoable
+    // One value of the pattern. The first real change of a gesture makes it an undo step: set `begun` to false when the gesture
+    // starts. A click that changes nothing is not a step, and a step only holds the notes
+    void editPattern (int lane, int step, float value, bool& begun);
     bool undo();
     bool redo();
-    bool canUndo() const                                  { return ! undoStack.empty(); }
-    bool canRedo() const                                  { return ! redoStack.empty(); }
+    bool canUndo() const                                  { return historyHolds() && ! undoStack.empty(); }
+    bool canRedo() const                                  { return historyHolds() && ! redoStack.empty(); }
 
     // --- MIDI learn ---
     void startLearn (const juce::String& id);
@@ -205,7 +235,8 @@ private:
     bool transportWasRunning = false;
     FxChain fx;
     Sequencer sequencer;
-    HalfBand half4, half2;
+    HalfBand half4, half2, straight4, straight2;          // the second pair is for what goes straight to the output
+    int straightRest = 0;                                  // how long after the last of it the second pair still has something to say
     std::array<std::atomic<int>, kNumFx> order;
     juce::MidiBuffer sequenced, received;
     std::atomic<int> wheelBend { -1 }, wheelMod { -1 };   // -1: nothing new
@@ -244,7 +275,9 @@ private:
     std::array<std::atomic<int>, 128> ccMap;
     std::atomic<int> learning { -1 };
 
-    std::vector<Snapshot> undoStack, redoStack;
+    std::vector<Snapshot> undoStack, redoStack;           // message thread
+    std::atomic<int> projects { 0 }; int historyOf = 0;   // counts projects loaded by the host, from any thread. The history belongs to one of them
+    bool historyHolds() const                             { return historyOf == projects.load(); }
     std::atomic<bool> restoring { false };
 
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout (std::shared_ptr<UnitNames>&);
@@ -252,6 +285,12 @@ private:
     std::map<std::pair<int, int>, std::array<float, kFxControls>> fxMemory;       // (unit, effect) -> controls 0..1
     juce::CriticalSection unitLock;
     void refreshUnits();
+    std::array<UnitFiles, kNumFx> files, cleanFiles;
+    struct Handed { int fx = -1; const void* a = nullptr; const void* b = nullptr; float cut[4] = {}; double rate = 0; };        // what a unit was last given
+    std::array<Handed, kNumFx> handed; std::vector<std::shared_ptr<FxAsset>> assetPool;       // as with the tables: the audio thread never holds the last reference
+    struct Resampled { const void* of = nullptr; double rate = 0; std::vector<std::vector<float>> data; }; std::array<Resampled, kNumFx> resampled;
+    void refreshFiles();
+    juce::ValueTree filesTree (int unit) const; void loadFiles (int unit, const juce::ValueTree&);
     std::vector<float> clean;
     SequenceState sequence;
     std::vector<float> sequenceSettings() const;
@@ -266,7 +305,7 @@ private:
     void mixIntro (juce::AudioBuffer<float>&, bool transportRunning);
     void handleLearn (const juce::MidiBuffer&);
     void refreshTables();
-    Snapshot capture (bool soundOnly) const;
+    Snapshot capture (Snapshot::Scope) const;
     void restore (const Snapshot&);
     int paramIndex (const juce::String& id) const;
 

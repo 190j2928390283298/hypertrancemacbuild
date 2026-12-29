@@ -76,15 +76,35 @@ float Feel::down (bool b)
 }
 float Feel::follow (float v, bool held) { const float t = held ? kFollow : kGlide; return set (place, v, t, t); }
 void Feel::fire() { if (! reduced() && owner.isShowing()) { glint = 1; wake(); } }
-// JUCE draws a translucent component through a layer that can be as large as the whole window. As an effect it only needs
-// a picture of its own size, which makes a page with many dimmed controls more than ten times faster on dense screens.
-struct Dimmed : juce::ImageEffectFilter
+// JUCE draws a translucent component through a layer that can be as large as the whole window, and does so for every
+// change anywhere in the window. A picture of its own is as large as the component, is drawn again only when the component
+// itself changes, and is left out where nothing has to be drawn.
+struct Kept : juce::CachedComponentImage
 {
-    void applyEffect (juce::Image& i, juce::Graphics& g, float, float) override { g.setOpacity (1); g.drawImageAt (i, 0, 0); }       // JUCE has already made the picture translucent
+    juce::Component& c; juce::Image image; float scale = 0; bool stale = true;
+    explicit Kept (juce::Component& x) : c (x) {}
+    void paint (juce::Graphics& g) override
+    {
+        const auto area = c.getLocalBounds(); if (area.isEmpty() || c.getAlpha() <= 0 || ! g.clipRegionIntersects (area)) return;
+        const float s = g.getInternalContext().getPhysicalPixelScaleFactor(); const auto size = (area.toFloat() * s).getSmallestIntegerContainer();
+        if (image.isNull() || image.getBounds() != size) { image = juce::Image (juce::Image::ARGB, size.getWidth(), size.getHeight(), true); stale = true; }
+        const float w = (float) size.getWidth() / (float) area.getWidth(), h = (float) size.getHeight() / (float) area.getHeight();
+        if (stale || ! juce::approximatelyEqual (s, scale))
+        {
+            stale = false; scale = s; image.clear (image.getBounds()); juce::Graphics to (image); to.addTransform (juce::AffineTransform::scale (w, h)); c.paintEntireComponent (to, true);
+        }
+        g.setOpacity (c.getAlpha()); g.drawImageTransformed (image, juce::AffineTransform::scale (1 / w, 1 / h));
+    }
+    bool invalidateAll() override { stale = true; return true; }
+    bool invalidate (const juce::Rectangle<int>&) override { stale = true; return true; }
+    void releaseResources() override { image = {}; }
 };
+void keepPicture (juce::Component& c) { c.setCachedComponentImage (new Kept (c)); }
 static void dimTo (juce::Component& c, float alpha)
 {
-    static Dimmed effect; c.setAlpha (alpha); c.setComponentEffect (alpha < 0.999f && c.getCachedComponentImage() == nullptr ? &effect : nullptr);         // one that keeps a picture of itself needs no help
+    if (alpha < 0.999f && c.getCachedComponentImage() == nullptr) { keepPicture (c); c.getProperties().set ("pictureForDimming", true); }
+    else if (alpha >= 0.999f && c.getProperties().contains ("pictureForDimming")) { c.getProperties().remove ("pictureForDimming"); c.setCachedComponentImage (nullptr); }
+    c.setAlpha (alpha);
 }
 void Feel::rest() { for (auto* v : { &hover, &press, &lamp, &place }) v->rest(); glint = 0; if (dimming) { dim.step (1.0e6f); dimTo (owner, dim); dimming = false; } }
 void Feel::fade (float a)

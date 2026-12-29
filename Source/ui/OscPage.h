@@ -38,12 +38,13 @@ private:
     motion::Cells lights { *this, [this] (int key) { repaint (key < 2 ? juce::Rectangle<int> (4, 4 + 167 * key, 444, 163) : getLocalBounds()); } };
     juce::OwnedArray<juce::Component> owned;
 
-    struct OscBay { Toggle* on; TableDisplay* display; Choice* table; Action* edit; Knob* knobs[12]; } bay[2];
+    struct OscBay { Toggle* on; RouteSwitch* way; TableDisplay* display; Choice* table; Action* edit; Knob* knobs[12]; } bay[2];
     struct FilterHalf { Toggle* on; Choice* type; Knob* cutoff; Knob* res; Knob* drive; Knob* env; Knob* key; } filt[2];
     FilterScreen* response; Segments* routing;
     Knob *fm, *ring, *sub, *noise, *colour, *analog, *glide, *bend, *vel, *poly, *volume;
     Toggle* sync; Choice *subOct, *subWave, *quality; Segments* mode; Scope* scope;
     struct Slot { Choice *dst, *via, *src; Knob* amount; } slot[kNumMatrix];
+    RouteSwitch *subWay, *noiseWay;
     Action* more; int firstRoute = 0;                     // which ten routes the router shows
     Action *oscPresets, *oscRandom;
     SamplerPanel* smp;

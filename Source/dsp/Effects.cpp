@@ -1,4 +1,6 @@
 #include "Effects.h"
+#include "FilterFx.h"
+#include "Reverbs.h"
 
 namespace ht
 {
@@ -106,25 +108,6 @@ struct Equaliser : FxUnit
                 for (auto& b : eq) x = b.process (k, x);
                 ch[k][i] += c[mix] * (x - ch[k][i]);
             }
-    }
-};
-
-struct FilterFx : FxUnit
-{
-    FilterFx() : FxUnit (fxFilter) {}
-    Filter filter; float sr = 44100;
-    void prepare (float r) override { sr = r; reset(); }
-    void reset() override { filter.reset(); }
-    enum { type, freq, res, mix };
-    void process (float* l, float* r, int n, const float* c, double, int) override
-    {
-        filter.set (c[freq], c[res], sr);
-        const int kind = c[type] > 0.5f ? 3 : 1;
-        for (int i = 0; i < n; ++i)
-        {
-            l[i] += c[mix] * (filter.process (0, kind, l[i]) - l[i]);
-            r[i] += c[mix] * (filter.process (1, kind, r[i]) - r[i]);
-        }
     }
 };
 
@@ -242,72 +225,6 @@ struct Delay : FxUnit
             }
             l[i] = l[i] * dry + d[0] * wet;
             r[i] = r[i] * dry + d[1] * wet;
-        }
-    }
-};
-
-// Eight-line feedback delay network with input diffusion and slow line modulation.
-struct Reverb : FxUnit
-{
-    Reverb() : FxUnit (fxReverb) {}
-    std::array<DelayLine, 8> fdn, diffuse;
-    float fdnLp[8] = {}, revHp[2] = {}, revPhase = 0, sr = 44100;
-    Biquad eq[3]; float gain[3] = {};                      // of what the reverb adds, never of the dry sound
-    void prepare (float r) override { sr = r; for (auto& d : fdn) d.prepare ((int) (0.16f * sr)); for (auto& d : diffuse) d.prepare ((int) (0.02f * sr)); reset(); }
-    void reset() override { for (auto& d : fdn) d.clear(); for (auto& d : diffuse) d.clear(); for (auto& v : fdnLp) v = 0; revHp[0] = revHp[1] = 0; for (auto& b : eq) b.reset(); }
-    enum { size, decay, damping, mix_, low, mid, high };
-    void process (float* l, float* r, int n, const float* q, double, int) override
-    {
-        static constexpr float lineMs[8] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.0f, 59.9f, 67.7f, 73.1f };
-        static constexpr float apMs[8]   = { 4.77f, 3.59f, 12.73f, 9.30f, 5.17f, 3.89f, 11.93f, 8.91f };
-        const float scale = (0.35f + 1.45f * q[size]) * 0.001f * sr;
-        const float damp = onePole (18000.0f * std::pow (0.07f, q[damping]), sr), hp = onePole (140, sr);
-        const float mix = q[mix_], dry = juce::jmin (1.0f, 2 - 2 * mix), wet = juce::jmin (1.0f, 2 * mix) * 0.9f;
-
-        // Low below about 250 Hz, Mid around 1 kHz, High above about 4 kHz. A band at 0 dB is left out altogether
-        for (int b = 0; b < 3; ++b)
-            if (const float g = q[low + b]; ! juce::exactlyEqual (g, gain[b]))
-            {
-                if (juce::exactlyEqual (gain[b], 0.0f)) eq[b].reset();
-                gain[b] = g; if (b == 1) eq[1].peak (1000, 0.55f, g, sr); else eq[b].shelf (b == 0 ? 250.0f : 4000.0f, g, sr, b == 2);
-            }
-
-        revPhase += 0.37f * (float) n / sr; revPhase -= std::floor (revPhase);
-        float len[8], g[8];
-        for (int k = 0; k < 8; ++k)
-        {
-            len[k] = lineMs[k] * scale + 6.0f + 5.0f * std::sin (kTau * (revPhase + (float) k * 0.125f));
-            g[k] = std::pow (10.0f, -3.0f * len[k] / (q[decay] * sr));
-        }
-        for (int i = 0; i < n; ++i)
-        {
-            float in[2] = { l[i], r[i] };
-            for (int c = 0; c < 2; ++c)
-            {
-                revHp[c] += hp * (in[c] - revHp[c]);
-                float x = in[c] - revHp[c];
-                for (int a = 0; a < 4; ++a)
-                {
-                    auto& d = diffuse[(size_t) (c * 4 + a)];
-                    const float z = d.read (apMs[c * 4 + a] * 0.001f * sr), y = z - 0.65f * x;
-                    d.push (x + 0.65f * y);
-                    x = y;
-                }
-                in[c] = x * 0.35f;
-            }
-            float o[8], sum = 0;
-            for (int k = 0; k < 8; ++k)
-            {
-                fdnLp[k] += damp * (fdn[(size_t) k].read (len[k]) - fdnLp[k]);
-                o[k] = fdnLp[k] * g[k];
-                sum += o[k];
-            }
-            sum *= 0.25f;
-            for (int k = 0; k < 8; ++k) fdn[(size_t) k].push (in[k & 1] + o[k] - sum);
-            float a = o[0] - o[2] + o[4] - o[6] + 0.4f * (o[1] - o[5]), b = o[1] - o[3] + o[5] - o[7] + 0.4f * (o[2] - o[6]);
-            for (int k = 0; k < 3; ++k) if (! juce::exactlyEqual (gain[k], 0.0f)) { a = eq[k].process (0, a); b = eq[k].process (1, b); }
-            l[i] = l[i] * dry + wet * a;
-            r[i] = r[i] * dry + wet * b;
         }
     }
 };
@@ -437,7 +354,7 @@ std::unique_ptr<FxUnit> FxUnit::make (int id, float rate)
         case fxFlanger: u = std::make_unique<Flanger>(); break;
         case fxPhaser:  u = std::make_unique<Phaser>(); break;
         case fxDelay:   u = std::make_unique<Delay>(); break;
-        case fxReverb:  u = std::make_unique<Reverb>(); break;
+        case fxReverb:  u = std::make_unique<ReverbFx>(); break;
         case fxComp:    u = std::make_unique<Compressor>(); break;
         case fxWiden:   u = std::make_unique<Widener>(); break;
         default: return nullptr;                                          // an empty unit
@@ -478,6 +395,11 @@ void FxChain::install (int unit, int fxId)
         std::swap (s.incoming, fresh);
         s.waiting = true;
     }
+}
+void FxChain::give (int unit, FxAsset::Ptr a)
+{
+    auto& s = slots[(size_t) unit];
+    const juce::SpinLock::ScopedLockType held (lock); std::swap (s.asset, a); s.delivery = s.asset != nullptr;             // what it replaces is let go after the lock
 }
 void FxChain::clean()
 {
@@ -550,6 +472,11 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
         }
         if (s.unit == nullptr) continue;
         const int id = s.unit->type;
+        if (s.delivery)                                                    // looked at without the lock first, so that it costs nothing when there is nothing
+        {
+            const juce::SpinLock::ScopedTryLockType held (lock);
+            if (held.isLocked() && ! s.waiting && s.asset != nullptr && s.asset->fx == id) { s.unit->take (std::move (s.asset)); s.asset = nullptr; s.delivery = false; }
+        }
         const float target = id == wanted && (id == u ? patch.homeOn[u] : q.on) > 0.5f ? 1.0f : 0.0f;
         if (s.active <= 0 && target <= 0) { s.feed = -1; reduction[(size_t) u].store (0, std::memory_order_relaxed); continue; }
         if (s.active <= 0) for (int i = 0; i < kFxControls; ++i) s.raw[(size_t) i] = q.c[i];

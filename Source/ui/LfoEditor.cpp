@@ -518,8 +518,7 @@ void LfoEditor::resized()
     auto row = in.removeFromTop (22); tabs.setBounds (row.removeFromLeft (222)); row.removeFromLeft (14); tool.setBounds (row.removeFromLeft (170)); row.removeFromLeft (14); join.setBounds (row.removeFromLeft (232));
     up.setBounds (row.removeFromRight (56).withSizeKeepingCentre (56, 18)); row.removeFromRight (44); across.setBounds (row.removeFromRight (56).withSizeKeepingCentre (56, 18));
     in.removeFromTop (8); auto bottom = in.removeFromBottom (84); in.removeFromBottom (8); auto ops = in.removeFromBottom (22); in.removeFromBottom (6); canvas.setBounds (in);
-    const int w = ops.getWidth() / actions.size();
-    for (auto* a : actions) a->setBounds (ops.removeFromLeft (w).withTrimmedRight (2));
+    fillRow (actions, actions.size(), ops);
     for (auto& c : controls)
     {
         const int x = bottom.getX(), y = bottom.getY(); c.rate->setBounds (x + 8, y + 9, 62, 70); c.div->setBounds (x + 8, y + 33, 62, 18); c.fade->setBounds (x + 76, y + 9, 62, 70); c.phase->setBounds (x + 144, y + 9, 62, 70);

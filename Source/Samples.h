@@ -25,4 +25,5 @@ SampleSet::Ptr fromTree (const juce::ValueTree&);
 
 juce::StringArray builtins();
 SampleSet::Ptr builtin (const juce::String& name);        // null if there is no such set
+juce::StringArray impulses();                             // impulse responses made by the synth: names that builtin() knows as well
 } // namespace ht::samples

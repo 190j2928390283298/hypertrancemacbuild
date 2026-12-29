@@ -298,10 +298,10 @@ void Engine::computeMods (const Voice* v, const Patch& p, float* dest, float* so
     if (! wheelUsed && modWheel > 0 && prefs.wheelVibrato.load (std::memory_order_relaxed) != 0) dest[dPitch] += 0.4f * modWheel * (float) std::sin (vibrato * juce::MathConstants<double>::twoPi);
 }
 
-void Engine::render (float* left, float* right, int numSamples, const Patch& p,
+bool Engine::render (float* left, float* right, float* const* straight, int numSamples, const Patch& p,
                      const Wavetable& t1, const Wavetable& t2, double bpm, double ppq, bool playing)
 {
-    const float s = sr;
+    const float s = sr; straightUsed = false;
     for (auto& v : voices)
     {
         if (! v.active) continue;
@@ -331,7 +331,7 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
         for (auto& v : voices)
         {
             if (! v.active) continue;
-            renderVoice (v, left + pos, right + pos, n, p, t1, t2, bpm);
+            renderVoice (v, left + pos, right + pos, straight[0] + pos, straight[1] + pos, n, p, t1, t2, bpm);
             if (! v.active) continue;
             ++count;
             if (newest == nullptr || v.age > newest->age) newest = &v;
@@ -358,9 +358,10 @@ void Engine::render (float* left, float* right, int numSamples, const Patch& p,
             for (int i = 0; i < 3; ++i) { auto& to = sourceLevel[(size_t) i]; to.store (juce::jmax (loudest[i], to.load (std::memory_order_relaxed) * 0.985f), std::memory_order_relaxed); loudest[i] = 0; }
         }
     }
+    return straightUsed;
 }
 
-void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patch& p,
+void Engine::renderVoice (Voice& v, float* left, float* right, float* straightL, float* straightR, int n, const Patch& p,
                           const Wavetable& t1, const Wavetable& t2, double bpm)
 {
     // --- control-rate section ------------------------------------------------
@@ -567,16 +568,29 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
     float ramp[5], stepG[5];
     for (int k = 0; k < 5; ++k) { ramp[k] = v.gain[k]; stepG[k] = (targets[k] - v.gain[k]) / (float) n; v.gain[k] = targets[k]; }
 
+    // Which way each source goes. A change is a cross-fade of about 8 ms between the two ways, and the two always add up to the whole.
+    const float ways[5] = { p.out.osc[0], p.out.osc[1], p.out.sub, p.out.noise, p.out.smp }; float way[5], wayStep[5]; bool split = false, fresh = true;
+    if (v.direct[0] < 0) std::copy (ways, ways + 5, v.direct);
+    for (int k = 0; k < 5; ++k)
+    {
+        const float goal = ways[k] > 0.5f ? 1.0f : 0.0f, most = (float) n / (0.008f * sr), next = v.direct[k] + juce::jlimit (-most, most, goal - v.direct[k]);
+        way[k] = v.direct[k]; wayStep[k] = (next - way[k]) / (float) n; v.direct[k] = next;
+        if (k < 4) { split = split || way[k] > 0 || next > 0; fresh = fresh && way[k] <= 0; }
+    }
+    if (split) { if (fresh && v.directRest <= 0) for (auto& f : v.directFilter) f.reset(); v.directRest = (int) (0.05f * sr); }
+    else if (v.directRest > 0) { v.directRest -= n; split = true; }
+    float outerL[kControl], outerR[kControl];                                 // what goes straight out
+
     const float nw = p.voicing.noiseWidth, noiseEven = 1 / std::sqrt ((1 - nw) * (1 - nw) + nw * nw);          // a blend of two noises is quieter than either: this keeps the right side as loud as the left
     for (int i = 0; i < n; ++i)
     {
         for (int k = 0; k < 5; ++k) ramp[k] += stepG[k];
-        float centre = 0, aside = 0;
+        float centre = 0, aside = 0, below = 0;
         if (ramp[2] > 0 )
         {
             v.subPhase += subInc; if (v.subPhase >= 1.0f) v.subPhase -= 1.0f;
             const float sine = std::sin (v.subPhase * 2.0f * kPi);
-            centre += ramp[2] * (subSquare ? 0.7f * fastTanh (sine * 6.0f) : sine);
+            centre += ramp[2] * (subSquare ? 0.7f * fastTanh (sine * 6.0f) : sine); below = centre;
         }
         if (ramp[3] > 0)
         {
@@ -590,6 +604,16 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         }
         mixL[i] = bufL[0][i] * ramp[0] * panL[0] + bufL[1][i] * ramp[1] * panL[1] + centre * 0.7071f;
         mixR[i] = bufR[0][i] * ramp[0] * panR[0] + bufR[1][i] * ramp[1] * panR[1] + centre * 0.7071f + aside * 0.7071f;
+        if (split)
+        {
+            for (int k = 0; k < 4; ++k) way[k] += wayStep[k];
+            auto share = [&] (const float* w, float& toL, float& toR)          // each way gets its own sum, so a source leaves no trace on the other one
+            {
+                const float a = ramp[0] * w[0], b = ramp[1] * w[1], mid = (below * w[2] + (centre - below) * w[3]) * 0.7071f;
+                toL = bufL[0][i] * a * panL[0] + bufL[1][i] * b * panL[1] + mid; toR = bufR[0][i] * a * panR[0] + bufR[1][i] * b * panR[1] + mid + aside * 0.7071f * w[3];
+            };
+            const float rest[4] = { 1 - way[0], 1 - way[1], 1 - way[2], 1 - way[3] }; share (way, outerL[i], outerR[i]); share (rest, mixL[i], mixR[i]);
+        }
         ampRamp[i] = ramp[4] * ampEnv[i]; ampOnly[i] = ramp[4];
     }
     const bool ending = v.cut > 0;
@@ -634,7 +658,9 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
             }
         }
     };
+    float outerSumL[kControl] = {}, outerSumR[kControl] = {};
     if (! over) filters (v.filter, mixL, mixR, outL, outR);
+    if (split && ! over) filters (v.directFilter, outerL, outerR, outerSumL, outerSumR);          // the voice's own filters shape every source. Direct Out only leaves out what comes after the voice
     const float* srcL = parallel ? outL : mixL;
     const float* srcR = parallel ? outR : mixR;
 
@@ -645,6 +671,11 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         const float l = srcL[i] * ampRamp[i] * pl, r = srcR[i] * ampRamp[i] * pr;
         left[i] += l; right[i] += r;
         check += l + r;
+    }
+    if (split && ! over)
+    {
+        const float* fromL = parallel ? outerSumL : outerL; const float* fromR = parallel ? outerSumR : outerR; straightUsed = true;
+        for (int i = 0; i < n; ++i) { const float l = fromL[i] * ampRamp[i] * pl, r = fromR[i] * ampRamp[i] * pr; straightL[i] += l; straightR[i] += r; check += l + r; }
     }
     if (sampling)
     {
@@ -668,14 +699,15 @@ void Engine::renderVoice (Voice& v, float* left, float* right, int n, const Patc
         for (int i = 0; i < n; ++i)
         {
             const float g = ownEnv ? ampOnly[i] * smpAmp[i] : once ? ampOnly[i] : ampRamp[i], x = fl[i] * g * pl, y = fr[i] * g * pr;
-            left[i] += x; right[i] += y;
+            if (way[4] <= 0 && wayStep[4] <= 0) { left[i] += x; right[i] += y; }
+            else { way[4] += wayStep[4]; const float t = juce::jlimit (0.0f, 1.0f, way[4]); straightL[i] += x * t; straightR[i] += y * t; left[i] += x * (1 - t); right[i] += y * (1 - t); straightUsed = true; }
             check += x + y;
         }
     }
     if (ending && v.cut <= 0) { v = Voice(); return; }
     if (! std::isfinite (check))                                                 // never let a bad sample reach the host
     {
-        for (int i = 0; i < n; ++i) { left[i] = 0; right[i] = 0; }
+        for (int i = 0; i < n; ++i) { left[i] = 0; right[i] = 0; straightL[i] = straightR[i] = 0; }
         v = Voice();
     }
 }

@@ -207,7 +207,7 @@ Header::Header (Ui& u, std::function<void (int)> showTab, std::function<void()> 
       previous ("<", "Previous patch.", [this] { ui.replacing ([this] { ui.bank.step (-1); }); }), next (">", "Next patch.", [this] { ui.replacing ([this] { ui.bank.step (1); }); }),
       preset ("", "Browse patches.", [this] { ui.openBrowser (Kind::Patch, {}); }),
       save ("Save", "Save this patch under a new name.", [this] { ui.openBrowser (Kind::Patch, {}); }),
-      undo ("Undo", "Undo the last change.", [this] { ui.proc.undo(); }), redo ("Redo", "Redo.", [this] { ui.proc.redo(); }),
+      undo ("Undo", juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? "Undo the last change. Cmd+Z does the same." : "Undo the last change. Ctrl+Z does the same.", [this] { ui.proc.undo(); }), redo ("Redo", juce::SystemStats::getOperatingSystemType() & juce::SystemStats::MacOSX ? "Bring back what was undone. Cmd+Shift+Z does the same." : "Bring back what was undone. Ctrl+Shift+Z and Ctrl+Y do the same.", [this] { ui.proc.redo(); }),
       random ("Randomize", "Create a new random patch. The sequence stays, and Undo brings the old sound back.", [this] { ui.replacing ([this] { ui.proc.randomise (Kind::Patch); }); }),
       init ("Init", "Start from a plain patch. A sequence of your own stays; one that belongs to the present sound goes with it.", [this] { ui.replacing ([this] { ui.proc.initialise (Kind::Patch); }); }),
       options ("Options", "Opens the settings window. Click again to close it.", std::move (showOptions)), analyser (u)
@@ -330,6 +330,7 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
     ui.openTableEditor = [this] (int osc) { openTableEditor (osc); };
     ui.openLfoEditor = [this] (int lfo) { openLfoEditor (lfo); };
     ui.openSampleEditor = [this] { openSampleEditor(); };
+    ui.openCurveEditor = [this] (int unit, int slot) { openCurveEditor (unit, slot); };
     ui.openMatrix = [this] (int dest) { closeOverlay(); showTab (3); matrixPage.focusDestination (dest); };
     ui.typingDone = [this] { settleKeyboard(); };
     ui.replacing = [this] (std::function<void()> go)
@@ -387,9 +388,11 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
         playedThisSession = true;
         playIntro();
     }
+    undoKeys = std::make_unique<UndoKeys> (*this, [this] (bool redo) { return undoKey (redo); });
 }
 Editor::~Editor()
 {
+    undoKeys.reset();
     stopTimer(); ContextMenu::dismiss(); options.reset(); question.deleteAndZero();
     proc.stopIntroSound();
     if (proc.prefs->startTab.load() == 5) proc.settings().setValue ("lastTab", tab);
@@ -450,6 +453,13 @@ bool Editor::keyPressed (const juce::KeyPress& k)
     if (intro != nullptr && (standalone() || k == juce::KeyPress::escapeKey)) return intro->keyPressed (k);
     return ! writing() && footer->keyboard().typed (k);
 }
+bool Editor::undoKey (bool redo)
+{
+    if (writing() || intro != nullptr || ! isShowing() || ! (proc.canUndo() || proc.canRedo())) return false;      // a text box has an undo of its own, and without a history the key is the host's
+    if (juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown() || juce::Component::getCurrentlyModalComponent() != nullptr) return true;      // not in the middle of a drag or a menu
+    if (redo) proc.redo(); else proc.undo();
+    return true;
+}
 bool Editor::keyStateChanged (bool down) { return ! writing() && footer->keyboard().typedStateChanged (down); }
 void Editor::focusMoved()
 {
@@ -492,6 +502,11 @@ void Editor::openSampleEditor()
 {
     closeOverlay();
     present (std::make_unique<SampleEditor> (ui, [this] { closeOverlay(); }));
+}
+void Editor::openCurveEditor (int unit, int slot)
+{
+    closeOverlay();
+    present (std::make_unique<CurveEditor> (ui, unit, slot, [this] { closeOverlay(); }));
 }
 void Editor::playIntro()
 {

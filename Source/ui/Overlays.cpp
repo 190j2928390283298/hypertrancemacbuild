@@ -207,13 +207,13 @@ void Browser::exportPreset (int row)
 }
 void Browser::chooseFiles()
 {
-    juce::StringArray all_ { "*" + PresetBank::extension (kind) }; for (int k = 0; k <= (int) Kind::Shape; ++k) if (k != (int) Kind::Session) all_.addIfNotAlreadyThere ("*" + PresetBank::oldExtension ((Kind) k));
+    juce::StringArray all_ { "*" + PresetBank::extension (kind) }; for (int k = 0; k <= (int) Kind::FilterShape; ++k) if (k != (int) Kind::Session) all_.addIfNotAlreadyThere ("*" + PresetBank::oldExtension ((Kind) k));
     chooser = std::make_unique<juce::FileChooser> ("Import presets", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), all_.joinIntoString (";")); using F = juce::FileBrowserComponent;
     chooser->launchAsync (F::openMode | F::canSelectFiles | F::canSelectMultipleItems, [safe = juce::Component::SafePointer<Browser> (this)] (const juce::FileChooser& c) { juce::StringArray paths; for (const auto& f : c.getResults()) paths.add (f.getFullPathName()); if (safe != nullptr && ! paths.isEmpty()) safe->importFiles (paths); });
 }
 bool Browser::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    for (const auto& f : files) { if (juce::File (f).hasFileExtension (PresetBank::extension (kind))) return true; for (int k = 0; k <= (int) Kind::Shape; ++k) if (juce::File (f).hasFileExtension (PresetBank::oldExtension ((Kind) k))) return true; } return false;
+    for (const auto& f : files) { if (juce::File (f).hasFileExtension (PresetBank::extension (kind))) return true; for (int k = 0; k <= (int) Kind::FilterShape; ++k) if (juce::File (f).hasFileExtension (PresetBank::oldExtension ((Kind) k))) return true; } return false;
 }
 void Browser::importFiles (const juce::StringArray& files)
 {
@@ -357,9 +357,9 @@ bool Browser::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::es
 void Browser::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (60, 26);
-    const char* titles[] = { "Patches", "Oscillator presets", "Effects chains", "Patterns", "Effect presets", "", "Engine Core presets", "Sampler presets", "LFO shapes" };
+    const char* titles[] = { "Patches", "Oscillator presets", "Effects chains", "Patterns", "Effect presets", "", "Engine Core presets", "Sampler presets", "LFO shapes", "Filter shapes" };
     panel (g, r, titles[(int) kind]);
-    lcd (g, list.getBounds().toFloat().expanded (3));
+    lcd (g, frame.toFloat());
     if (shown.empty()) drawText (g, categories.indexOf (category) > 2 && search.isEmpty() ? "This category is empty. Drag presets onto its name to move them here." : category == "Favourites" ? "No favorites yet. Click a star to add one." : category == "User" ? "Nothing saved yet. Name your sound on the right and press Save." : "Nothing matches that search.",
                                  list.getBounds().toFloat(), 10, read, juce::Justification::centred, true);
     const float x = (float) name.getX();
@@ -380,7 +380,7 @@ void Browser::resized()
     in.removeFromLeft (10);
     const auto right = in.removeFromRight (232);
     in.removeFromRight (12);
-    list.setBounds (in.reduced (3));
+    frame = in; list.setBounds (in.reduced (3).withHeight ((in.getHeight() - 6) / 18 * 18));                // whole rows only
     const int x = right.getX(), y0 = right.getY() + 26;
     name.setBounds (x, y0, 232, 24); categoryBox.setBounds (x, y0 + 28, 232, 24); tags.setBounds (x, y0 + 56, 232, 24);
     save.setBounds (x, y0 + 88, 232, 24);
@@ -523,8 +523,7 @@ void TableEditor::resized()
     actions.getLast()->setBounds (full.getRight() - 94, full.getY() + 15, 78, 24);
     auto r = full.withTrimmedTop (56).reduced (14, 0).withTrimmedBottom (12);
     auto row = r.removeFromBottom (24);
-    const int w = row.getWidth() / 8;
-    for (int i = 0; i < actions.size() - 1; ++i) actions[i]->setBounds (row.removeFromLeft (w).withTrimmedRight (2));
+    fillRow (actions, actions.size() - 1, row);
     r.removeFromBottom (10);
     strip = r.removeFromBottom (72).toFloat(); r.removeFromBottom (18);
     spectrum = r.removeFromBottom (134).toFloat(); r.removeFromBottom (18);

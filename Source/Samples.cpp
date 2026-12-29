@@ -399,6 +399,54 @@ namespace
     }
     double hertz (int note) { return 440 * std::exp2 ((note - 69) / 12.0); }
 }
+namespace
+{
+    // An impulse response: noise in eight octave bands, each fading in its own time, behind the first echoes of a place; or the ringing of a thing.
+    juce::AudioBuffer<float> impulse (const juce::String& name)
+    {
+        struct Echo { double ms, gain, side; }; struct Mode { double hz, gain, seconds; };
+        auto place = [] (double seconds, std::array<double, 8> times, std::array<double, 8> levels, double rise, std::vector<Echo> echoes, int seed)
+        {
+            auto b = blank (seconds); const int n = b.getNumSamples(); juce::Random r (seed);
+            for (int c = 0; c < 2; ++c) for (int k = 0; k < 8; ++k)
+            {
+                const double hz = 62.5 * std::exp2 (k), g = std::tan (kTau * 0.5 * juce::jmin (hz, kRate * 0.45) / kRate), q = 1.3, a1 = 1 / (1 + g * (g + q)); double s1 = 0, s2 = 0; const double level = levels[(size_t) k] * std::pow (0.70710678, k), fall = std::pow (0.001, 1 / (times[(size_t) k] * kRate)); double e = level;
+                for (int i = 0; i < n; ++i) { const double x = r.nextDouble() * 2 - 1, v3 = x - s2, v1 = a1 * s1 + g * a1 * v3, v2 = s2 + g * v1; s1 = 2 * v1 - s1; s2 = 2 * v2 - s2; b.addSample (c, i, (float) (v1 * e * (rise > 0 ? 1 - std::exp (-i / (rise * kRate)) : 1.0))); e *= fall; }
+            }
+            for (const auto& e : echoes) { double low = 0; const int at = (int) (e.ms * 0.001 * kRate); for (int i = 0; i < 60 && at + i < n; ++i) { low = low * 0.72 + (i == 0 ? 0.28 : 0.0); b.addSample (0, at + i, (float) (e.gain * low * (1 - e.side) * 3)); b.addSample (1, at + i, (float) (e.gain * low * (1 + e.side) * 3)); } }
+            return b;
+        };
+        auto thing = [] (double seconds, std::vector<Mode> modes, double hiss, double hissTime, int seed)
+        {
+            auto b = blank (seconds); const int n = b.getNumSamples(); juce::Random r (seed);
+            for (int c = 0; c < 2; ++c)
+            {
+                for (const auto& m : modes) { if (m.hz > 19000) continue; const double w = kTau * m.hz * (c ? 1.0012 : 0.9988) / kRate, ph = r.nextDouble() * kTau, fall = std::pow (0.001, 1 / (m.seconds * kRate)); double e = m.gain; for (int i = 0; i < n; ++i) { b.addSample (c, i, (float) (e * std::sin (w * i + ph))); e *= fall; } }
+                double low = 0; for (int i = 0; i < n; ++i) { const double x = r.nextDouble() * 2 - 1; low += 0.5 * (x - low); b.addSample (c, i, (float) (hiss * low * std::exp (-6.9 * i / (hissTime * kRate)))); }
+            }
+            return b;
+        };
+        juce::AudioBuffer<float> b; juce::Random r (name.hashCode());
+        if (name == "Concrete stairwell") b = place (3.6, { 3.0, 3.3, 3.2, 2.9, 2.5, 1.9, 1.1, .6 }, { .5, .9, 1, 1, .9, .7, .45, .2 }, .012, { { 6, .9, -.4 }, { 11, .7, .5 }, { 17, .6, -.2 }, { 26, .55, .7 }, { 39, .4, -.6 }, { 58, .35, .3 } }, 1);
+        else if (name == "Tiled room") b = place (0.8, { .35, .4, .5, .62, .66, .58, .45, .3 }, { .3, .5, .7, .9, 1, 1, .8, .5 }, 0, { { 2.1, 1, -.5 }, { 3.4, .9, .6 }, { 5.2, .7, .2 }, { 7.9, .6, -.7 }, { 11.3, .5, .4 } }, 2);
+        else if (name == "Cathedral") b = place (8.5, { 6.5, 7.5, 7.2, 6.4, 5.2, 3.6, 1.8, .8 }, { .7, 1, 1, .9, .75, .5, .25, .08 }, .11, { { 31, .5, -.3 }, { 47, .45, .6 }, { 78, .4, -.7 }, { 113, .3, .2 } }, 3);
+        else if (name == "Snow field") b = place (1.6, { .2, .3, .5, .8, 1.1, 1.3, 1.4, 1.2 }, { .05, .08, .15, .3, .5, .8, 1, 1 }, .05, {}, 4);
+        else if (name == "Metal tank") { std::vector<Mode> m; for (int k = 0; k < 90; ++k) m.push_back ({ 92 * std::pow (1.0485, k) * (1 + 0.02 * r.nextDouble()), 0.6 / (1 + 0.012 * k) * (0.4 + r.nextDouble()), 2.8 / (1 + 0.03 * k) }); b = thing (3.2, m, 2.5, .5, 5); }
+        else if (name == "Glass bowl") b = thing (4.0, { { 523, .7, 3.6 }, { 1217, 1, 3.4 }, { 2341, .9, 2.7 }, { 3790, .6, 2.0 }, { 5521, .45, 1.4 }, { 7603, .3, .9 }, { 1224, .5, 3.2 }, { 2352, .5, 2.5 } }, .5, .05, 6);
+        else if (name == "Cardboard box") b = thing (0.35, { { 146, 1, .16 }, { 231, .9, .13 }, { 318, .8, .11 }, { 467, .7, .09 }, { 705, .5, .07 }, { 1130, .35, .05 }, { 1720, .2, .04 } }, 1.6, .06, 7);
+        else if (name == "Old radio") b = thing (0.16, { { 410, .6, .035 }, { 720, 1, .030 }, { 1180, 1.1, .024 }, { 1870, 1, .018 }, { 2650, .8, .013 }, { 3300, .4, .010 } }, .7, .012, 8);
+        else if (name == "Long pipe")
+        {
+            b = blank (2.6); const int n = b.getNumSamples(); double lowL = 0, lowR = 0;
+            for (int k = 0; k < 38; ++k) { const double at = 0.0137 * k * kRate + 0.0004 * kRate * k * std::sin (k * 1.7), g = std::pow (0.87, k) * (k & 1 ? -1 : 1), wide = 1 + k * 1.6; for (int i = 0; i < (int) (wide * 6) && (int) at + i < n; ++i) { const double e = g / std::sqrt (wide) * std::exp (-i / wide) * std::cos (0.35 * i * i / (wide * 6)); b.addSample (k & 1, (int) at + i, (float) e); b.addSample (1 - (k & 1), (int) at + i, (float) (0.55 * e)); } }
+            for (int i = 0; i < n; ++i) { lowL += 0.45 * (b.getSample (0, i) - lowL); lowR += 0.45 * (b.getSample (1, i) - lowR); b.setSample (0, i, (float) lowL); b.setSample (1, i, (float) lowR); }
+        }
+        else if (name == "Backward hall") { b = place (2.2, { 2.6, 2.6, 2.4, 2.2, 1.9, 1.5, 1, .7 }, { .5, .8, 1, 1, .9, .7, .5, .3 }, 0, {}, 10); b.reverse (0, b.getNumSamples()); const int n = b.getNumSamples(); for (int i = 0; i < 400; ++i) b.applyGain (n - 1 - i, 1, (float) i / 400); }
+        for (int c = 0; c < b.getNumChannels(); ++c) for (int i = 0; i < 600 && b.getNumSamples() > 2000; ++i) { const int k = b.getNumSamples() - 1 - i; b.setSample (c, k, b.getSample (c, k) * (float) i / 600); }
+        if (b.getNumSamples() > 0) level (b, 0.9f); return b;
+    }
+}
+juce::StringArray impulses() { return { "Concrete stairwell", "Tiled room", "Cathedral", "Snow field", "Metal tank", "Glass bowl", "Cardboard box", "Old radio", "Long pipe", "Backward hall" }; }
 juce::StringArray builtins() { return { "Choir", "Voice chop", "Struck glass", "Soft and hard keys", "Plucked wire", "Beat 140", "Dusty chord", "Machine garden", "Kick click", "Kick knock", "Kick steel", "Kick crunch",
                                        "House piano", "Angel ah", "Angel ooh", "Angel chop", "Ghost chop", "Breath choir", "Kick attack" }; }
 
@@ -457,6 +505,7 @@ SampleSet::Ptr builtin (const juce::String& name)
         { double y = 0; for (const auto& [hz, amp, len] : { std::array<double, 3> { 211, 0.8, 0.16 }, { 583, 0.7, 0.20 }, { 1142, 0.6, 0.13 }, { 1889, 0.5, 0.10 }, { 2822, 0.42, 0.07 }, { 4310, 0.3, 0.045 }, { 6120, 0.22, 0.03 } }) y += amp * std::exp (-t / len) * std::sin (kTau * hz * t); return y + 1.4 * noise * std::exp (-t / 0.003); }), name, "Steel", 60));
     else if (name == "Kick crunch") { double held = 0, low = 0; int count = 0; set->zones.push_back (zone (strike (0.2, 54, [=] (double t, double noise) mutable      // torn, clipped, and sampled too slowly
         { if (count++ % 5 == 0) { const double tone = std::sin (kTau * (240 * t + 1900 * 0.012 * (1 - std::exp (-t / 0.012)))), x = 5 * (tone + 0.9 * noise * std::exp (-t / 0.03)) * (0.55 + 0.45 * std::sin (kTau * 730 * t)); held = std::round (std::tanh (x) * 6) / 6; } low += 0.6 * (held - low); return low * std::exp (-t / 0.045); }), name, "Crunch", 60)); }
+    else if (impulses().contains (name)) set->zones.push_back (zone (impulse (name), name, name, 60));
     else return {};
     SampleSet::Ptr out = set; made[name] = out; return out;
 }

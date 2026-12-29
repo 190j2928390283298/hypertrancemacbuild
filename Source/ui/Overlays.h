@@ -53,7 +53,7 @@ private:
     juce::String category { "All" }, status;                // "Percussion/Kicks" is a category inside another
     bool statusIsError = false, confirmDelete = false;
     juce::TextEditor search, name, categoryBox, tags;
-    juce::ListBox list { "Presets", this };
+    juce::ListBox list { "Presets", this }; juce::Rectangle<int> frame;
     juce::Viewport side; juce::Component sideList; juce::OwnedArray<Category> categoryButtons;
     Action save, rename, remove, pattern, bring, folder, done, newCategory;
     std::unique_ptr<juce::FileChooser> chooser;

@@ -49,7 +49,7 @@ juce_add_binary_data(HypertranceAssets SOURCES
     Assets/hero.jpg Assets/hub.jpg Assets/logo.png Assets/knob.png Assets/bigknob.png Assets/blades.png Assets/jack.png)
 
 target_compile_definitions(HypertranceSynth PUBLIC
-    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_VST3_CAN_REPLACE_VST2=0)
 target_link_libraries(HypertranceSynth
     PRIVATE HypertranceAssets
     PUBLIC juce::juce_audio_utils juce::juce_dsp
@@ -60,7 +60,7 @@ if(HT_BUILD_TESTS)
     juce_add_console_app(HypertranceTests PRODUCT_NAME "HypertranceTests")
     target_sources(HypertranceTests PRIVATE Tests/Tests.cpp ${HT_SOURCES})
     target_compile_definitions(HypertranceTests PRIVATE
-        JucePlugin_Name="Hypertrance Synth" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+        JucePlugin_Name="Hypertrance Synth" JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
     target_link_libraries(HypertranceTests
         PRIVATE HypertranceAssets juce::juce_audio_utils juce::juce_dsp
                 juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

@@ -89,7 +89,7 @@ Knob::Knob (Ui& u, const juce::String& paramId, const juce::String& cap, Style s
     setTooltip (helpFor (id));
     setTitle (param.getName (60));
     setMouseDragSensitivity (170);
-    setBufferedToImage (true);                             // drawn again only when it changes, not each time something moves nearby
+    motion::keepPicture (*this);                            // drawn again only when it changes, not each time something moves nearby
     if (style == Bar) { setSliderStyle (RotaryHorizontalDrag); setMouseCursor (juce::MouseCursor::LeftRightResizeCursor); }
 }
 Knob::~Knob() = default;
@@ -330,7 +330,7 @@ void forEachTarget (const Processor& p, const std::function<void (int, const juc
     {
         const int u = kDefaultFxOrder[(size_t) letter], id = p.fxIn (u); const auto title = unitName (u) + "  " + fxType (id).name;
         const auto* extra = id == fxDist ? distInfo ((int) p.fxValue (u, 0)).extra : nullptr;
-        for (int c = 0; c < (int) fxType (id).controls.size(); ++c) if (const int d = fxDest (letter, id, c); d != dOff && (extra == nullptr || c < Distortion::x1 || extra[c - Distortion::x1] != nullptr)) f (d, p.destName (d), title, u);
+        for (int c = 0; c < (int) fxType (id).controls.size(); ++c) if (const int d = fxDest (letter, id, c); d != dOff && controlLabel (id, p.variantOf (u), c) != nullptr && (extra == nullptr || c < Distortion::x1 || extra[c - Distortion::x1] != nullptr)) f (d, p.destName (d), title, u);
     }
 }
 TargetChoice::TargetChoice (Ui& u, const juce::String& id) : Choice (u, id), Ticking (u), ui (u), param (*u.proc.apvts.getParameter (id))
@@ -341,9 +341,9 @@ TargetChoice::TargetChoice (Ui& u, const juce::String& id) : Choice (u, id), Tic
 }
 void TargetChoice::refresh()
 {
-    const int now = juce::roundToInt (param.convertFrom0to1 (param.getValue())); juce::String key (now); for (int u = 0; u < kNumFx; ++u) { const int id = ui.proc.fxIn (u); key << "," << id; if (id == fxDist) key << ":" << (int) ui.proc.fxValue (u, 0); }
+    const int now = juce::roundToInt (param.convertFrom0to1 (param.getValue())); juce::String key (now); for (int u = 0; u < kNumFx; ++u) { const int id = ui.proc.fxIn (u); key << "," << id; if (id == fxDist) key << ":" << (int) ui.proc.fxValue (u, 0); else if (id == fxFilter || id == fxReverb) key << ":" << ui.proc.variantOf (u); }
     if (key == shownFor) return;
-    shownFor = key; clear (juce::dontSendNotification); addItem ("Off", 1);
+    shownFor = key; clear (juce::dontSendNotification); addSectionHeading ("No target"); addItem ("Off", 1);          // every column begins with a heading, so that they line up
     juce::PopupMenu part; juce::String group; int unit = -1; bool effects = false;
     auto flush = [&] { if (part.getNumItems() > 0) getRootMenu()->addSubMenu (group, part); part = {}; };
     forEachTarget (ui.proc, [&] (int d, const juce::String& name, const juce::String& head, int u)
@@ -367,6 +367,25 @@ void Toggle::attach (Ui& u, const juce::String& id)
     setTooltip (helpFor (id));
     setTitle (u.proc.apvts.getParameter (id)->getName (60));
     attachment.reset(); attachment = std::make_unique<juce::ButtonParameterAttachment> (*u.proc.apvts.getParameter (id), *this);
+}
+
+RouteSwitch::RouteSwitch (Ui& u, const juce::String& id, const juce::String& name, bool isBrief)
+    : source (name), brief (isBrief), attachment (*u.proc.apvts.getParameter (id), [this] (float v)
+      {
+          current = v > 0.5f; repaint();
+          setTooltip (current ? source + " goes straight to the output, past Engine Core and all effects. Click to send it through them." : source + " goes through Engine Core and the effects. Click to send it straight to the output instead.");
+      })
+{
+    setTitle (u.proc.apvts.getParameter (id)->getName (60)); setMouseClickGrabsKeyboardFocus (false); attachment.sendInitialUpdate();
+}
+void RouteSwitch::mouseDown (const juce::MouseEvent& e) { held = ! e.mods.isPopupMenu(); repaint(); }
+void RouteSwitch::mouseUp (const juce::MouseEvent& e) { if (std::exchange (held, false) && getLocalBounds().contains (e.getPosition())) attachment.setValueAsCompleteGesture (current ? 0.0f : 1.0f); repaint(); }
+void RouteSwitch::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat(); const float lamp = lights.aim (0, current ? 1.0f : 0.0f, motion::kLampOn, motion::kLampOff), pressed = lights.aim (1, held ? 1.0f : 0.0f, motion::kPressIn, motion::kPressOut);
+    face (g, r, lamp, lights.aim (2, hovered && ! current ? 1.0f : 0.0f), pressed); const auto c = segmentInk.interpolatedWith (onAccent, lamp); const float y = std::round (pressed);
+    drawText (g, brief ? (current ? "OUT" : "FX") : current ? "Direct out" : "Core + FX", r.translated (0, y).withTrimmedRight (brief ? 0.0f : 8.0f), 10, c, juce::Justification::centred, true);
+    if (! brief) arrow (g, { r.getRight() - 8, r.getCentreY() + y }, current ? 1 : 2, c);          // straight on, or down into the chain
 }
 
 Segments::Segments (Ui& u, const juce::String& id, juce::StringArray n, bool drawShapes, int cols)

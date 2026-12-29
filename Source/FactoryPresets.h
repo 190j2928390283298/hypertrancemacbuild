@@ -458,6 +458,8 @@ inline const Def oscs[] =
 inline const Def chains[] =
 {
     { "Big Room Hall", "Space", "reverb,delay", PING "fx_dly_mix=.22 " HALL "fx_rev_mix=.35 fx_rev_decay=4.5 " },
+    { "Shimmer Cathedral", "Space", "reverb,shimmer,convolution", "h=rev h.type=10 h.mix=.25 h.pre=20 h.impulse=Cathedral j=rev j.type=6 j.decay=5 j.size=.8 j.char=.6 j.mix=.35 " },
+    { "Morphing Doorway", "Creative", "filter,morph", "d=flt d.type=15 d.freq=1100 d.res=.5 d.morph=.4 d.slope=1 j=rev j.type=4 j.mix=.25 j.decay=1.4 " },
     { "Lead Polish", "Mix", "eq,delay,reverb", "fx_eq_on=1 fx_eq_lg=-5 fx_eq_hg=3 fx_cmp_on=1 " PING "fx_dly_mix=.2 " HALL "fx_rev_mix=.22 fx_wid_on=1 " },
     { "Hard Bass Bus", "Mix", "distortion,compressor", "fx_dist_on=1 fx_dist_type=1 fx_dist_drive=.4 fx_dist_tone=.5 fx_cmp_on=1 fx_cmp_ratio=6 fx_eq_on=1 fx_eq_lg=3 " },
     { "Reverb into Drive", "Creative", "industrial,reverb", "order=7,0,8,1,2,3,4,5,9,6 fx_rev_on=1 fx_rev_mix=.4 fx_rev_decay=2.5 fx_dist_on=1 fx_dist_drive=.5 fx_dist_tone=.6 fx_cmp_on=1 " },
@@ -606,6 +608,12 @@ inline const Def shapes[] =
 };
 
 // Sampler presets. "samples" names a set the synth makes for itself; see Samples.cpp.
+inline const Def curves[] =          // drawn in FilterShape::builtin
+{
+    { "Flat", "Contours", "", "" }, { "Smile", "Contours", "", "" }, { "Canyon", "Contours", "", "" }, { "Telephone", "Contours", "", "" }, { "Sieve", "Contours", "", "" },
+    { "Vowel ah", "Vowels", "", "" }, { "Vowel ee", "Vowels", "", "" }, { "Vowel oo", "Vowels", "", "" }, { "Twin peaks", "Vowels", "", "" },
+    { "Glass harmonics", "Tuned", "", "" }, { "Minor chord", "Tuned", "", "" }, { "Octave ladder", "Tuned", "", "" }, { "Steel plate", "Tuned", "", "" }, { "Comb forest", "Tuned", "", "" },
+};
 inline const Def samplers[] =
 {
     { "Choir", "Multisampled", "voice,pad,held", "samples=Choir smp_mode=1 smp_xfade=.7 smp_level=.8 " },
@@ -675,6 +683,17 @@ inline const Def units[] =
     { "Bass Weight", "fx_eq_", "", "fx_eq_lg=4 fx_eq_lf=90 fx_eq_mg=-3 fx_eq_mf=350 " },
     { "Rumble Cut", "fx_flt_", "", "fx_flt_type=1 fx_flt_freq=140 " },
     { "Dark Room", "fx_flt_", "", "fx_flt_freq=1800 fx_flt_res=.2 " },
+    { "Tuned Comb", "fx_flt_", "", "fx_flt_type=12 fx_flt_freq=220 fx_flt_res=.75 fx_flt_smooth=.3 fx_flt_mix=.6 " },
+    { "Hollow Tube", "fx_flt_", "", "fx_flt_type=13 fx_flt_freq=110 fx_flt_res=.8 fx_flt_smooth=.45 fx_flt_mix=.7 " },
+    { "Phase Smear", "fx_flt_", "", "fx_flt_type=10 fx_flt_freq=600 fx_flt_res=.75 " },
+    { "Standing Notches", "fx_flt_", "", "fx_flt_type=10 fx_flt_freq=900 fx_flt_res=.2 fx_flt_mix=.5 " },
+    { "Talking Robot", "fx_flt_", "", "fx_flt_type=14 fx_flt_freq=1000 fx_flt_res=.6 fx_flt_morph=.4 " },
+    { "Low to High Morph", "fx_flt_", "", "fx_flt_type=15 fx_flt_freq=1200 fx_flt_res=.45 fx_flt_morph=.3 " },
+    { "Notch to Peak Morph", "fx_flt_", "", "fx_flt_type=15 fx_flt_freq=900 fx_flt_res=.6 fx_flt_morph=.5 fx_flt_s1=3 fx_flt_s2=6 fx_flt_s3=4 fx_flt_s4=1 fx_flt_slope=0 " },
+    { "Eight Resonators", "fx_flt_", "", "fx_flt_type=16 fx_flt_freq=1000 fx_flt_res=.8 fx_flt_b1=-12 fx_flt_b2=12 fx_flt_b3=-10 fx_flt_b4=14 fx_flt_b5=-12 fx_flt_b6=12 fx_flt_b7=-8 fx_flt_b8=6 " },
+    { "Vowel Glide", "fx_flt_", "", "fx_flt_type=17 fx_flt_freq=1000 fx_flt_morph=.5 fx_flt_smooth=.1 curveA=Vowel_oo curveB=Vowel_ee " },
+    { "Chord Through Glass", "fx_flt_", "", "fx_flt_type=17 fx_flt_freq=1000 fx_flt_morph=.25 fx_flt_smooth=0 curveA=Minor_chord curveB=Glass_harmonics " },
+    { "Phone Call", "fx_flt_", "", "fx_flt_type=17 fx_flt_freq=1000 fx_flt_smooth=0 curveA=Telephone curveB=Canyon " },
     { "Trance Ensemble", "fx_cho_", "", "fx_cho_rate=.5 fx_cho_depth=.6 fx_cho_mix=.5 " },
     { "Fast Shimmer", "fx_cho_", "", "fx_cho_rate=3.2 fx_cho_depth=.25 fx_cho_mix=.4 " },
     { "Jet Sweep", "fx_fla_", "", "fx_fla_rate=.08 fx_fla_depth=1 fx_fla_fb=.8 " },
@@ -687,6 +706,20 @@ inline const Def units[] =
     { "Tight Room", "fx_rev_", "", "fx_rev_size=.15 fx_rev_decay=.6 fx_rev_mix=.2 " },
     { "Festival Hall", "fx_rev_", "", "fx_rev_size=.8 fx_rev_decay=4.2 fx_rev_mix=.3 " },
     { "Infinite Sky", "fx_rev_", "", "fx_rev_size=1 fx_rev_decay=13 fx_rev_damp=.25 fx_rev_mix=.45 " },
+    { "Wooden Room", "fx_rev_", "", "fx_rev_type=1 fx_rev_size=.35 fx_rev_decay=.9 fx_rev_damp=.5 fx_rev_mix=.25 fx_rev_char=.4 " },
+    { "Concert Hall", "fx_rev_", "", "fx_rev_type=2 fx_rev_size=.7 fx_rev_decay=3.4 fx_rev_damp=.45 fx_rev_pre=22 fx_rev_mix=.3 fx_rev_char=.3 " },
+    { "Bright Plate", "fx_rev_", "", "fx_rev_type=3 fx_rev_size=.5 fx_rev_decay=2.2 fx_rev_damp=.15 fx_rev_mix=.28 fx_rev_char=.4 " },
+    { "Echo Chamber", "fx_rev_", "", "fx_rev_type=4 fx_rev_size=.5 fx_rev_decay=1.6 fx_rev_damp=.4 fx_rev_mix=.3 fx_rev_char=.6 " },
+    { "Kicked Spring", "fx_rev_", "", "fx_rev_type=5 fx_rev_size=.5 fx_rev_decay=2.4 fx_rev_damp=.2 fx_rev_mix=.35 fx_rev_char=.6 " },
+    { "Heaven Climbs", "fx_rev_", "", "fx_rev_type=6 fx_rev_size=.8 fx_rev_decay=6 fx_rev_damp=.3 fx_rev_mix=.4 fx_rev_char=.7 " },
+    { "Undertow", "fx_rev_", "", "fx_rev_type=6 fx_rev_pitch=4 fx_rev_size=.9 fx_rev_decay=7 fx_rev_damp=.5 fx_rev_mix=.35 fx_rev_char=.6 " },
+    { "Slammed Gate", "fx_rev_", "", "fx_rev_type=7 fx_rev_size=.6 fx_rev_decay=2 fx_rev_damp=.2 fx_rev_mix=.35 fx_rev_char=.7 " },
+    { "Breath Before", "fx_rev_", "", "fx_rev_type=8 fx_rev_size=.6 fx_rev_decay=2.8 fx_rev_damp=.3 fx_rev_mix=.4 fx_rev_char=.5 " },
+    { "Drifting Pieces", "fx_rev_", "", "fx_rev_type=9 fx_rev_size=.5 fx_rev_decay=4 fx_rev_damp=.3 fx_rev_mix=.45 fx_rev_char=.7 " },
+    { "Stairwell Recording", "fx_rev_", "", "fx_rev_type=10 fx_rev_mix=.3 impulse=Concrete_stairwell " },
+    { "Inside the Tank", "fx_rev_", "", "fx_rev_type=10 fx_rev_mix=.3 fx_rev_lg=-4 impulse=Metal_tank " },
+    { "Through a Radio", "fx_rev_", "", "fx_rev_type=10 fx_rev_mix=1 fx_rev_out=6 impulse=Old_radio " },
+    { "Singing Bowl", "fx_rev_", "", "fx_rev_type=10 fx_rev_mix=.3 fx_rev_pre=15 impulse=Glass_bowl " },
     { "Glue", "fx_cmp_", "", "fx_cmp_thr=-16 fx_cmp_ratio=2.5 fx_cmp_att=20 fx_cmp_gain=3 " },
     { "Smash", "fx_cmp_", "", "fx_cmp_thr=-32 fx_cmp_ratio=12 fx_cmp_att=1 fx_cmp_rel=60 fx_cmp_gain=12 fx_cmp_mix=.6 " },
     { "Wide Stage", "fx_wid_", "", "fx_wid_width=1.7 " },

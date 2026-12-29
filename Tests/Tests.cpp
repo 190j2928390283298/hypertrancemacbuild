@@ -987,7 +987,7 @@ static void testHostKeyboard()
     Processor p; const QuietIntro quiet (p); PresetBank bank (p); auto& s = p.settings(); const auto kept = s.getValue ("typeToPlay"); s.removeValue ("typeToPlay");
     auto e = std::make_unique<Editor> (p); e->addToDesktop (0); e->setVisible (true); Seat seat { *e }; seat.wait (300);
     const juce::String letters ("awsedftgyhujkolp;zxcvbnmqri1234567890-=[],./ ");
-    auto taken = [&] { juce::String out; for (auto c : letters) if (seat.key (c, c)) out << (c == ' ' ? juce::String ("space") : juce::String::charToString (c)); for (int c : { juce::KeyPress::returnKey, juce::KeyPress::leftKey, juce::KeyPress::rightKey, juce::KeyPress::upKey, juce::KeyPress::downKey, juce::KeyPress::deleteKey, juce::KeyPress::escapeKey, juce::KeyPress::F5Key }) if (seat.key (c)) out << " #" << c; for (int c : { 's', 'z', 'a' }) if (seat.key (c, 0, juce::ModifierKeys::ctrlModifier)) out << " ctrl+" << juce::String::charToString ((juce::juce_wchar) c); return out; };
+    auto taken = [&] { juce::String out; for (auto c : letters) if (seat.key (c, c)) out << (c == ' ' ? juce::String ("space") : juce::String::charToString (c)); for (int c : { juce::KeyPress::returnKey, juce::KeyPress::leftKey, juce::KeyPress::rightKey, juce::KeyPress::upKey, juce::KeyPress::downKey, juce::KeyPress::deleteKey, juce::KeyPress::escapeKey, juce::KeyPress::F5Key }) if (seat.key (c)) out << " #" << c; for (int c : { 's', 'a', 'c', 'x' }) if (seat.key (c, 0, juce::ModifierKeys::ctrlModifier)) out << " ctrl+" << juce::String::charToString ((juce::juce_wchar) c); return out; };
     check (taken().isEmpty(), "a window that has just opened takes no keys");
 
     // Click everywhere, on every tab, except on buttons that open something
@@ -1028,6 +1028,7 @@ static void testHostKeyboard()
     check (missing.isEmpty() && extra.isEmpty(), "then the note keys are taken and no others " + missing + extra); check (! seat.key ('s', 0, juce::ModifierKeys::ctrlModifier) && ! seat.key ('a', 0, juce::ModifierKeys::commandModifier), "shortcuts are never notes");
     e->showTab (1); seat.click ({ 700, 500 }); check (seat.key ('a', 'a'), "it still works after clicking something else");
     seat.click (seat.middle (*button)); seat.wait (350); check (button->getButtonText() == "Off" && taken().isEmpty() && ! anyNote (p), "switched off, the host has every key again");
+    p.setValue ("f1_cutoff", 5000); p.beginEdit(); p.setValue ("f1_cutoff", 800); check (seat.key ('z', 0, juce::ModifierKeys::ctrlModifier) && std::abs (p.value ("f1_cutoff") - 5000) < 5, "except Ctrl+Z, which undoes what was done here");
     s.setValue ("typeToPlay", true); e.reset(); { Editor again (p); Seat other { again }; auto* b = other.find<juce::TextButton> ([] (juce::TextButton& t) { return t.getTitle().startsWith ("Play from"); }); again.addToDesktop (0); again.setVisible (true); other.wait (350); check (b->getButtonText() == "On", "a new window keeps the choice"); }
     if (kept.isEmpty()) s.removeValue ("typeToPlay"); else s.setValue ("typeToPlay", kept);
 }
@@ -1290,6 +1291,8 @@ static void dumpParams() { Patch d; forEachParam (d, [] (const ParamDef& q, floa
 #include "Version11.h"
 #include "Version12.h"
 #include "Version13.h"
+#include "Version14.h"
+#include "Version15.h"
 
 int main (int argc, char** argv)
 {
@@ -1299,6 +1302,12 @@ int main (int argc, char** argv)
     if (args[0] == "--v10") { testVersion10 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--new12") { screens12 (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
     if (args[0] == "--v12") { testVersion12 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--v14") { testVersion14 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--dragcost") { testCableCost (args[1].isEmpty() ? juce::File() : juce::File (args[1])); return 0; }
+    if (args[0] == "--v15") { testVersion15 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--menus") { menuPictures (juce::File (args[1])); return 0; }
+    if (args[0] == "--new14") { screens14 (juce::File (args[1])); return 0; }
+    if (args[0] == "--reverbs") { reportReverbs(); return 0; }
     if (args[0] == "--v13") { testVersion13 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--sphere") { sphereCosts(); return 0; }
     if (args[0] == "--ball") { spherePicture (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
@@ -1327,7 +1336,7 @@ int main (int argc, char** argv)
         std::cout << "Distortion" << std::endl; testDistortion(); std::cout << "Rack" << std::endl; testRack(); std::cout << "Engine Core" << std::endl; testCore(); std::cout << "Real time" << std::endl; testRealTime(); std::cout << "Settings" << std::endl; testSettings();
         std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures;
     }
-    if (args[0] == "--threads") { testThreads(); testRealTime(); testSamplerRealTime(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--threads") { testThreads(); testRealTime(); testSamplerRealTime(); testSwaps(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--core") { listenCore (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
     if (args[0] == "--v9")                                         // only what version 9 added
     {
@@ -1408,7 +1417,7 @@ int main (int argc, char** argv)
     std::cout << "LFO shapes" << std::endl;         testShapes();
     std::cout << "Sampler" << std::endl;            testSampler();
     std::cout << "Sample files" << std::endl;       testSampleFiles();
-    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({}); testVersion12 ({}); testVersion13 ({});
+    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({}); testVersion12 ({}); testVersion13 ({}); testVersion14 ({}); testVersion15 ({});
     std::cout << passes << " passed, " << failures << " failed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

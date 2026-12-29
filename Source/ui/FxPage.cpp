@@ -1,12 +1,13 @@
 #include "FxPage.h"
 #include "Skin.h"
+#include "../Samples.h"
 
 namespace ht
 {
 using namespace theme;
 
 FxCard::FxCard (Ui& u, int index)
-    : Ticking (u), unit (index), ui (u), bandsPage ("Bands", "Show the controls of the three bands, or go back to the main ones.", [this] { showBands = ! showBands; rebuild(); }), on (u, u.proc.fxOnId (index), {}), effect (u),
+    : Ticking (u), unit (index), ui (u), bandsPage ("Bands", {}, [this] { openPage(); }), on (u, u.proc.fxOnId (index), {}), effect (u),
       presets ("Presets", "Presets for this effect, and copy, paste and clear.", [this] { showPresets(); })
 {
     for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &effect, (juce::Component*) &presets }) addAndMakeVisible (c);
@@ -24,13 +25,50 @@ void FxCard::rebuild()
 {
     id = ui.proc.fxIn (unit); variant = variantNow(); const int dist = id == fxDist ? variant : -1;
     effect.setSelectedId (id + 1, juce::dontSendNotification);
-    knobs.clear(); controls.clear(); distMenu = nullptr; division = nullptr; time = nullptr; last.clear(); grabbed = -1;
+    knobs.clear(); controls.clear(); distMenu = nullptr; stops = {}; tail.clear(); sketched.clear(); curve.clear(); division = nullptr; time = nullptr; last.clear(); grabbed = -1;
     on.setVisible (id != fxEmpty);
     on.attach (ui, ui.proc.fxOnId (unit)); on.setTooltip ("Switch this effect on or off.");
     const auto& t = fxType (id);
     auto knob = [&] (int c, const char* label) { auto* k = knobs.add (new Knob (ui, ui.proc.fxId (unit, c), label)); k->beFx (unit, c); addAndMakeVisible (k); return k; };
     auto menu = [&] (int c) -> Choice* { auto* b = id == unit ? new Choice (ui, ui.proc.fxId (unit, c)) : new Choice (ui, ui.proc.fxId (unit, c), t.controls[(size_t) c].items); controls.add (b); addAndMakeVisible (b); b->setTooltip (helpFor (juce::String (t.prefix) + t.controls[(size_t) c].id)); return b; };
-    if (id == fxDist)
+    // A list of types with a heading for each group. `into` is told the choice
+    auto types = [&] (const juce::String& title, int count, auto info, std::initializer_list<const char*> groups, int breakAt, std::function<void (int)> into)
+    {
+        controls.add (distMenu = new MenuBox (ui)); addAndMakeVisible (distMenu); int g = 0;
+        for (auto* name : groups) { if (g++ == breakAt) distMenu->getRootMenu()->addColumnBreak(); distMenu->addSectionHeading (name); for (int k = 0; k < count; ++k) if (juce::String (info (k).group) == name) distMenu->addItem (info (k).name, k + 1); }
+        distMenu->setSelectedId (variant + 1, juce::dontSendNotification); distMenu->setTooltip (info (variant).help); distMenu->setTitle (title);
+        distMenu->onChange = [this, into] { if (const int k = distMenu->getSelectedId() - 1; k >= 0 && k != variantNow()) into (k); };
+    };
+    if (id == fxFilter)
+    {
+        types ("Filter type", kNumFilterFx, [] (int k) -> const FilterFxInfo& { return filterFxInfo (k); }, { "Classic", "Selective", "Phase", "Comb", "Spectral", "Morphing" }, 1, [this] (int k) { ui.proc.setFilterType (unit, k); });
+        std::vector<int> shown { flt::freq, flt::res, flt::mix };
+        switch (variant)
+        {
+            case ffCombPlus: case ffCombMinus: shown = { flt::freq, flt::res, flt::smooth, flt::mix }; break;
+            case ffVowel: shown = { flt::freq, flt::morph, flt::res, flt::mix }; break;
+            case ffMorph: shown = { flt::freq, flt::morph, flt::res, flt::mix }; menu (flt::slope); break;
+            case ffBands: shown = { flt::freq, flt::res, flt::depth, flt::mix }; if (showBands) { shown.clear(); for (int k = 0; k < 8; ++k) shown.push_back (flt::band1 + k); } break;
+            case ffShape: shown = { flt::morph, flt::depth, flt::smooth, flt::mix, flt::freq, flt::res }; break;
+            default: break;
+        }
+        for (int c : shown) knob (c, c == flt::freq && variant == ffShape ? "Shift" : controlLabel (id, variant, c));
+        if (variant == ffMorph) for (size_t k = 0; k < 4; ++k)
+        {
+            auto* b = stops[k] = new MenuBox (ui); controls.add (b); addAndMakeVisible (b); int n = 0; for (const auto& name : morphStops()) b->addItem (name, ++n);
+            b->setTooltip ("Stop " + juce::String (k + 1) + " of the four that Morph glides through."); b->setTitle ("Morph stop " + juce::String (k + 1)); const int c = flt::stop1 + (int) k; b->onChange = [this, b, c] { if (const int v = b->getSelectedId() - 1; v >= 0 && v != (int) ui.proc.fxValue (unit, c)) { ui.proc.beginEdit(); ui.proc.setFxValue (unit, c, (float) v); } last.clear(); };
+        }
+    }
+    else if (id == fxReverb)
+    {
+        if (! showBands || variant != rvConvolution) types ("Reverb type", kNumReverbs, [] (int k) -> const ReverbInfo& { return reverbInfo (k); }, { "Spaces", "Hardware", "Experimental", "Recorded" }, 2, [this] (int k) { ui.proc.setReverbType (unit, k); });
+        else for (int c : { (int) rev::normalize, (int) rev::reverse }) { auto* b = new Toggle (ui, ui.proc.fxId (unit, c), t.controls[(size_t) c].label); b->setTooltip (helpFor (juce::String (t.prefix) + t.controls[(size_t) c].id)); controls.add (b); addAndMakeVisible (b); }
+        if (variant == rvShimmer && ! showBands) menu (rev::pitch);
+        if (variant == rvConvolution && ! showBands) { controls.add (new ImpulseMenu (ui, unit)); addAndMakeVisible (controls.getLast()); }
+        const std::vector<int> main { rev::size, rev::decay, rev::damp, rev::mix, rev::pre, rev::width, rev::character, rev::balance }, recorded { rev::start, rev::end, rev::damp, rev::mix, rev::pre, rev::width, rev::balance }, colors { rev::low, rev::mid, rev::high, rev::out };
+        for (int c : showBands ? colors : variant == rvConvolution ? recorded : main) if (const auto* label = controlLabel (id, variant, c)) knob (c, label);
+    }
+    else if (id == fxDist)
     {
         const auto& info = distInfo (dist);
         controls.add (distMenu = new MenuBox (ui)); addAndMakeVisible (distMenu);
@@ -53,7 +91,7 @@ void FxCard::rebuild()
     }
     else
     {
-        static const std::map<int, std::vector<const char*>> order { { fxEq, { "lg", "mg", "hg", "mix", "lf", "mf", "hf", "mq" } }, { fxFilter, { "freq", "res", "mix" } }, { fxDelay, { "time", "fb", "tone", "mix" } }, { fxComp, { "thr", "ratio", "gain", "mix", "att", "rel" } } };
+        static const std::map<int, std::vector<const char*>> order { { fxEq, { "lg", "mg", "hg", "mix", "lf", "mf", "hf", "mq" } }, { fxDelay, { "time", "fb", "tone", "mix" } }, { fxComp, { "thr", "ratio", "gain", "mix", "att", "rel" } } };
         std::vector<const char*> shown; if (const auto o = order.find (id); o != order.end()) shown = o->second;
         if (id == fxComp)
         {
@@ -67,14 +105,35 @@ void FxCard::rebuild()
                 else if (variant == cmOtt) shown = { "depth", "up", "down", "mix", "att", "rel", "out" }; else shown = { "thr", "ratio", "up", "down", "att", "rel", "out", "mix" };
             }
         }
-        if (id == fxDelay) division = menu (t.find ("div")); else if (id == fxFilter) menu (t.find ("type"));
+        if (id == fxDelay) division = menu (t.find ("div"));
         if (id == fxDelay) for (auto* s : { "sync", "pp" }) { auto* b = new Toggle (ui, ui.proc.fxId (unit, t.find (s)), t.controls[(size_t) t.find (s)].label); b->setTooltip (helpFor (juce::String (t.prefix) + s)); controls.add (b); addAndMakeVisible (b); }
         if (! shown.empty()) for (auto* s : shown) { auto* k = knob (t.find (s), t.controls[(size_t) t.find (s)].label); if (id == fxDelay && time == nullptr) time = k; }
         else for (int c = 0; c < (int) t.controls.size(); ++c) knob (c, t.controls[(size_t) c].label);
     }
-    bandsPage.setButtonText (showBands ? "Main" : "Bands"); if (id == fxComp && variant != cmClassic) addAndMakeVisible (bandsPage); else removeChildComponent (&bandsPage);
+    const bool paged = (id == fxComp && variant != cmClassic) || (id == fxFilter && (variant == ffBands || variant == ffShape)) || id == fxReverb;
+    bandsPage.setButtonText (id == fxFilter && variant == ffShape ? "Edit" : showBands ? "Main" : id == fxReverb ? "EQ" : "Bands"); if (paged) addAndMakeVisible (bandsPage); else removeChildComponent (&bandsPage);
+    bandsPage.setTooltip (id == fxFilter && variant == ffShape ? "Draw the two shapes, take them from a recording, and save them." : showBands ? "Back to the main controls." : id == fxReverb ? "The three bands that shape the reverb, and its loudness." : "Show the controls of the bands.");
     if (getWidth() > 0) resized();
     repaint();
+}
+void FxCard::openPage()
+{
+    if (id == fxFilter && variant == ffShape) { if (ui.openCurveEditor) ui.openCurveEditor (unit, 0); return; }
+    showBands = ! showBands; juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<FxCard> (this)] { if (safe != nullptr) safe->rebuild(); });
+}
+bool FxCard::isInterestedInFileDrag (const juce::StringArray& f) { return f.size() == 1 && samples::readable (juce::File (f[0])) && ! juce::File (f[0]).isDirectory() && (id == fxReverb || id == fxFilter); }
+void FxCard::fileDragEnter (const juce::StringArray&, int x, int) { if (const int now = id == fxFilter && x > getWidth() / 2 ? 2 : 1; now != dropping) { dropping = now; repaint(); } }
+void FxCard::filesDropped (const juce::StringArray& f, int x, int) { dropping = 0; if (id == fxReverb) loadImpulse (ui, unit, juce::File (f[0])); else importCurve (ui, unit, x > getWidth() / 2 ? 1 : 0, juce::File (f[0])); repaint(); }
+
+// Runs the real reverb over a click, at a low sample rate that is plenty for a picture
+void FxCard::drawTail()
+{
+    constexpr float rate = 8000; if (sketch == nullptr) { sketch = std::make_unique<ReverbFx>(); sketch->prepare (rate); }
+    float c[kFxControls] = {}; for (int k = 0; k < (int) fxType (fxReverb).controls.size(); ++k) c[k] = ui.proc.fxValue (unit, k);
+    c[rev::mix] = 1; c[rev::low] = c[rev::mid] = c[rev::high] = c[rev::out] = 0; c[rev::width] = 1; const std::vector<float> now (c, c + kFxControls); if (now == sketched && ! tail.empty()) return; sketched = now;
+    sketch->reset(); constexpr int columns = 110; const float seconds = juce::jlimit (0.6f, 5.0f, 0.3f + c[rev::decay] * (variant == rvGated ? 0.35f : 1.1f) + c[rev::pre] * 0.001f); const int each = juce::jmax (1, (int) (seconds * rate / columns / kFxChunk + 1)); tail.assign ((size_t) columns + 1, 0.0f); float top = 1.0e-6f; bool first = true;
+    for (int i = 0; i < columns; ++i) for (int k = 0; k < each; ++k) { float l[kFxChunk] = {}, r[kFxChunk] = {}; if (std::exchange (first, false)) l[0] = r[0] = 1; sketch->process (l, r, kFxChunk, c, 140, 0); for (int s = 0; s < kFxChunk; ++s) tail[(size_t) i] = juce::jmax (tail[(size_t) i], std::abs (l[s]), std::abs (r[s])); top = juce::jmax (top, tail[(size_t) i]); }
+    for (int i = 0; i < columns; ++i) tail[(size_t) i] = juce::jlimit (0.0f, 1.0f, 1 + juce::Decibels::gainToDecibels (tail[(size_t) i] / top, -80.0f) / 48); tail[(size_t) columns] = (float) (columns * each * kFxChunk) / rate;       // the last entry is the length in seconds
 }
 
 void FxCard::resized()
@@ -84,12 +143,17 @@ void FxCard::resized()
     on.setBounds (29, 3, 18, 16); effect.setBounds (id == fxEmpty ? 30 : 48, 3, id == fxEmpty ? 150 : 132, 16);
     auto r = getLocalBounds().withTrimmedTop (22).reduced (6, 0).withTrimmedBottom (5);
     const bool compact = knobs.size() <= 4;                               // one row of knobs leaves room for a taller graph
-    graph = r.removeFromTop (id == fxEmpty ? r.getHeight() : r.getHeight() - (compact ? 68 : 113) - (controls.isEmpty() ? 4 : 27));
+    graph = r.removeFromTop (id == fxEmpty ? r.getHeight() : r.getHeight() - (compact ? 68 : 113) - (controls.isEmpty() ? 4 : 27) - (stops[0] != nullptr ? 22 : 0));
     r.removeFromTop (4);
     if (! controls.isEmpty())
     {
-        auto row = r.removeFromTop (19); if (bandsPage.getParentComponent() == this) bandsPage.setBounds (row.removeFromRight (62));
-        if (controls.size() == 1) controls[0]->setBounds (row.withWidth (110));
+        auto row = r.removeFromTop (19); if (bandsPage.getParentComponent() == this) { bandsPage.setBounds (row.removeFromRight (id == fxReverb && ! showBands ? 40 : 52)); row.removeFromRight (4); }
+        if (stops[0] != nullptr)                              // Morph: its four stops have a row of their own
+        {
+            controls[1]->setBounds (row.removeFromRight (62)); row.removeFromRight (4); controls[0]->setBounds (row.withWidth (124)); r.removeFromTop (3); auto four = r.removeFromTop (19); const int w = (four.getWidth() + 3) / 4; for (int k = 0; k < 4; ++k) stops[(size_t) k]->setBounds (four.getX() + k * w, four.getY(), k == 3 ? four.getRight() - (four.getX() + k * w) : w - 3, 19);
+        }
+        else if (id == fxReverb && controls.size() == 2) { const int w = showBands ? 92 : 88; controls[0]->setBounds (row.removeFromLeft (w)); row.removeFromLeft (4); controls[1]->setBounds (row); }
+        else if (controls.size() == 1) controls[0]->setBounds (row.withWidth (juce::jmin (row.getWidth(), 124)));
         else if (controls.size() == 2) { controls[1]->setBounds (row.removeFromRight (52)); controls[0]->setBounds (row.withTrimmedRight (4).withWidth (124)); }
         else { controls[0]->setBounds (row.removeFromLeft (64)); row.removeFromLeft (4); controls[1]->setBounds (row.removeFromLeft (58)); controls[2]->setBounds (row); }
         r.removeFromTop (4);
@@ -136,12 +200,19 @@ void FxCard::tick()
     if (id == fxEmpty) return;
     std::vector<float> now { lit() ? 1.0f : 0.0f };
     for (int c = 0; c < (int) fxType (id).controls.size(); ++c) now.push_back (ui.proc.fxValue (unit, c));
+    if (id == fxFilter || id == fxReverb)                      // and what it works with
+    {
+        const auto& f = ui.proc.unitFiles (unit); for (const void* p : { (const void*) f.shape[0].get(), (const void*) f.shape[1].get(), (const void*) f.impulse.get() }) now.push_back ((float) (reinterpret_cast<std::uintptr_t> (p) % 1000003));
+        for (int k = 0; k < 4; ++k) if (stops[(size_t) k] != nullptr) { auto& b = *stops[(size_t) k]; static const char* brief[] = { "Low", "Band", "High", "Notch", "Peak", "Phase", "Open" }; const int v = (int) ui.proc.fxValue (unit, flt::stop1 + k); if (! b.isPopupActive()) { if (b.getSelectedId() != v + 1) b.setSelectedId (v + 1, juce::dontSendNotification); if (b.getText() != brief[v]) b.setText (brief[v], juce::dontSendNotification); } }
+    }
     if (id == fxDelay) now.push_back ((float) ui.proc.hostBpm());
     const bool moving = lit() && (id == fxChorus || id == fxFlanger || id == fxPhaser || (id == fxComp && ui.proc.activeVoices() > 0));
     if (moving) phase += (id == fxComp ? 0.0f : val ("rate")) / 30.0f;
     if (id == fxComp && variant != cmClassic) for (int b = 0; b < 3; ++b) { const float v = lit() ? ui.proc.bandGain (unit, b) : 0.0f; meters[b] += (v - meters[b]) * 0.5f; if (std::abs (v - meters[b]) < 0.05f) meters[b] = v; now.push_back (meters[b]); }
     if (now == last && ! moving) return;
     last = now;
+    if (id == fxFilter && variant == ffShape) { float c[kFxControls] = {}; for (int k = 0; k < (int) fxType (id).controls.size(); ++k) c[k] = ui.proc.fxValue (unit, k); const auto& f = ui.proc.unitFiles (unit); curve = FilterFx::shapeResponse (c, f.shape[0], f.shape[1]); }
+    if (id == fxReverb && variant != rvConvolution) drawTail();
     repaint (graph);
     if (knobs.isEmpty()) return;
     const float a = now[0] > 0.5f ? 1.0f : 0.55f;
@@ -159,7 +230,10 @@ juce::Array<juce::Point<float>> FxCard::handles() const
     using P = juce::Point<float>;
     if (id == fxEq) return { P (xForHz (r, val ("lf")), y (val ("lg"))), P (xForHz (r, val ("mf")), y (val ("mg"))), P (xForHz (r, val ("hf")), y (val ("hg"))) };
     if (id == fxComp && variant != cmClassic) return { P (xForHz (r, val ("lx")), r.getBottom() - 8), P (xForHz (r, val ("hx")), r.getBottom() - 8) };
+    if (id == fxFilter && variant == ffBands) { float c[kFxControls] = {}; c[flt::freq] = val ("freq"); juce::Array<P> out; for (int b = 0; b < 8; ++b) out.add ({ juce::jlimit (r.getX(), r.getRight(), xForHz (r, FilterFx::bandHz (c, b))), r.getCentreY() - ui.proc.fxValue (unit, flt::band1 + b) / 28.0f * r.getHeight() * 0.5f }); return out; }
+    if (id == fxFilter && variant == ffShape) return {};
     if (id == fxFilter) return { P (xForHz (r, val ("freq")), r.getY() + r.getHeight() * (0.62f - 0.5f * val ("res"))) };
+    if (id == fxReverb && variant == rvConvolution && ui.proc.impulseTrouble (unit).isEmpty()) return { P (r.getX() + r.getWidth() * val ("start"), r.getBottom() - 5), P (r.getX() + r.getWidth() * val ("end"), r.getBottom() - 5) };
     return {};
 }
 void FxCard::moveHandle (int i, juce::Point<float> p)
@@ -167,6 +241,8 @@ void FxCard::moveHandle (int i, juce::Point<float> p)
     const auto r = graph.toFloat().reduced (4);
     auto set = [this] (const char* s, float v) { const int c = fxType (id).find (s); const auto& q = fxType (id).controls[(size_t) c]; ui.proc.setFxValue (unit, c, juce::jlimit (q.min, q.max, v)); };
     if (id == fxComp) { set (i == 0 ? "lx" : "hx", hzForX (r, p.x)); return; }
+    if (id == fxReverb) { const float v = (p.x - r.getX()) / r.getWidth(); if (i == 0) set ("start", juce::jmin (v, val ("end") - 0.01f)); else set ("end", juce::jmax (v, val ("start") + 0.01f)); return; }
+    if (id == fxFilter && variant == ffBands) { ui.proc.setFxValue (unit, flt::band1 + i, juce::jlimit (-24.0f, 24.0f, (r.getCentreY() - p.y) * 56.0f / r.getHeight())); return; }
     if (id == fxFilter) { set ("freq", hzForX (r, p.x)); set ("res", (0.62f - (p.y - r.getY()) / r.getHeight()) * 2); return; }
     static const char* f[] = { "lf", "mf", "hf" }; static const char* gain[] = { "lg", "mg", "hg" };
     set (f[i], hzForX (r, p.x)); set (gain[i], (r.getCentreY() - p.y) * 40.0f / r.getHeight());
@@ -225,8 +301,21 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
             break;
         }
         case fxFilter:
-            plot ([&] (float t) { return 0.62f + juce::Decibels::gainToDecibels (filterMagnitude (val ("type") > 0.5f ? 3 : 1, val ("freq"), val ("res"), 20 * std::pow (1000.0f, t)), -80.0f) / 60.0f; }, line, true);
+        {
+            if (variant == ffShape)
+            {
+                const auto& f = ui.proc.unitFiles (unit); auto raw = [&] (const FilterShape& q) { return [&] (float t) { return 0.62f + q.at (t * (float) (FilterShape::kPoints - 1)) / 90.0f; }; };
+                plot (raw (*f.shape[0]), ice.withAlpha (0.28f), false); plot (raw (*f.shape[1]), violet.withAlpha (0.45f), false);
+                if (! curve.empty()) plot ([&] (float t) { return 0.62f + curve[(size_t) juce::jlimit (0, FilterShape::kPoints - 1, (int) (t * (float) (FilterShape::kPoints - 1)))] / 90.0f; }, line, true);
+                drawText (g, "A " + f.shape[0]->name, r.withTrimmedLeft (12).withHeight (12), 10, ice.withAlpha (0.9f), juce::Justification::centredLeft); drawText (g, f.shape[1]->name + " B", r.withHeight (12), 10, violet.brighter (0.3f), juce::Justification::centredRight);
+                break;
+            }
+            float c[kFxControls] = {}; for (int k = 0; k < (int) fxType (id).controls.size(); ++k) c[k] = ui.proc.fxValue (unit, k);
+            const bool bands = variant == ffBands; const float zero = bands ? 0.5f : 0.62f, range = bands ? 56.0f : 60.0f;
+            plot ([&] (float t) { return zero + juce::Decibels::gainToDecibels (FilterFx::response (c, nullptr, nullptr, 20 * std::pow (1000.0f, t)), -80.0f) / range; }, line, true);
+            if (variant == ffMorph) { const juce::Rectangle<float> rail (r.getX() + 14, r.getY() + 3, r.getWidth() - 20, 3); g.setColour (ice.withAlpha (0.25f)); g.fillRect (rail.withSizeKeepingCentre (rail.getWidth(), 1)); for (int k = 0; k < 4; ++k) g.fillRect (rail.getX() + rail.getWidth() * (float) k / 3 - 1, rail.getY(), 2.0f, 3.0f); g.setColour (line); g.fillRect (rail.getX() + rail.getWidth() * c[flt::morph] - 2, rail.getY() - 1, 5.0f, 5.0f); }
             break;
+        }
         case fxChorus:
             for (int v = 0; v < 3; ++v)
                 plot ([&] (float t) { return 0.28f + 0.22f * (float) v + 0.2f * val ("depth") * std::sin (juce::MathConstants<float>::twoPi * (t * 1.5f + phase + (float) v / 3)); }, line.withMultipliedAlpha (1.0f - 0.25f * (float) v), false);
@@ -259,15 +348,25 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
         }
         case fxReverb:
         {
-            juce::Random rng (5);
-            const float decay = val ("decay"), pre = 0.02f + 0.08f * val ("size");
-            for (float x = pre; x < 1; x += 0.013f)
+            if (variant == rvConvolution)
             {
-                const float e = std::pow (10.0f, -3.0f * (x - pre) * 5.0f / decay) * (0.55f + 0.45f * rng.nextFloat()), h = e * r.getHeight() * 0.92f;
-                g.setColour (line.withMultipliedAlpha ((0.35f + 0.65f * e) * (1.0f - 0.5f * val ("damp") * x)));
-                g.fillRect (r.getX() + x * r.getWidth(), r.getCentreY() - h * 0.5f, 1.7f, h);
+                if (const auto trouble = ui.proc.impulseTrouble (unit); trouble.isNotEmpty()) { drawText (g, trouble, r.withTrimmedBottom (12), 10, red, juce::Justification::centred, true); drawText (g, "Load a WAV or MP3, or drop it here.", r.withTrimmedTop (14), 10, faint, juce::Justification::centred); break; }
+                const auto& x = *ui.proc.unitFiles (unit).impulse->zones[0].sample; const float a = val ("start"), b = val ("end"); const bool back = val ("rev") > 0.5f; float top = 0.01f; for (const auto& p : x.peaks) top = juce::jmax (top, p.second, -p.first);
+                for (float px = 0; px < r.getWidth(); px += 1)
+                {
+                    const float t = px / r.getWidth(); const auto k0 = (size_t) (t * (float) (x.peaks.size() - 1)), k1 = juce::jmin (x.peaks.size(), k0 + 1 + (size_t) ((float) x.peaks.size() / r.getWidth())); float lo = 0, hi = 0; for (size_t k = k0; k < k1; ++k) { lo = juce::jmin (lo, x.peaks[k].first); hi = juce::jmax (hi, x.peaks[k].second); }
+                    auto tall = [&] (float v) { v /= top; return std::copysign (std::pow (std::abs (v), 0.6f), v) * r.getHeight() * 0.42f; };          // drawn so that the quiet tail can be seen
+                    g.setColour (t >= a && t <= b ? line : line.withMultipliedAlpha (0.22f)); g.fillRect (r.getX() + px, r.getCentreY() - tall (hi), 1.0f, tall (hi) - tall (lo) + 1);
+                }
+                for (float v : { a, b }) { g.setColour (volt.withMultipliedAlpha (lit ? 1.0f : 0.5f)); g.fillRect (std::round (r.getX() + v * r.getWidth()), r.getY(), 1.0f, r.getHeight()); }
+                drawText (g, juce::String ((b - a) * (float) (x.frames / x.rate), 2) + " s" + (back ? "  backward" : ""), r.withHeight (12), 10, ice.withAlpha (0.8f), juce::Justification::centredRight);
             }
-            g.setColour (volt.withMultipliedAlpha (lit ? 1.0f : 0.5f)); g.fillRect (r.getX() + 2, r.getY() + 3, 3.0f, r.getHeight() - 6);
+            else if (! tail.empty())
+            {
+                const float seconds = tail.back(), wide = r.getWidth() - 8, step = wide / (float) (tail.size() - 1); g.setColour (volt.withMultipliedAlpha (lit ? 1.0f : 0.5f)); g.fillRect (r.getX() + 2, r.getY() + 3, 3.0f, r.getHeight() - 6);
+                for (size_t k = 0; k + 1 < tail.size(); ++k) { const float h = tail[k] * r.getHeight() * 0.92f; if (h < 0.6f) continue; g.setColour (line.withMultipliedAlpha (0.35f + 0.65f * tail[k])); g.fillRect (r.getX() + 8 + (float) k * step, r.getCentreY() - h * 0.5f, juce::jmax (1.0f, step - 0.4f), h); }
+                drawText (g, juce::String (seconds, 1) + " s", r, 10, ice.withAlpha (0.6f), juce::Justification::topRight);
+            }
             if (std::abs (val ("lg")) + std::abs (val ("mg")) + std::abs (val ("hg")) > 0.05f)                 // its EQ, over the tail
             {
                 Biquad b[3]; const float sr = 48000; b[0].shelf (250, val ("lg"), sr, false); b[1].peak (1000, 0.55f, val ("mg"), sr); b[2].shelf (4000, val ("hg"), sr, true);
@@ -317,6 +416,7 @@ void FxCard::paintGraph (juce::Graphics& g, juce::Rectangle<float> full)
         g.setColour (hot.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white); g.fillRect (box); g.setColour (++i == grabbed ? hot : ice); g.drawRect (box.reduced (1), 2.0f);
     }
     drawText (g, unitName (unit), r, 10, faint, juce::Justification::topLeft, true);
+    if (dropping > 0) { g.setColour (cobalt.withAlpha (0.85f)); g.fillRect (r); drawText (g, id == fxReverb ? juce::String ("Drop as impulse response") : juce::String ("Drop as shape ") + (dropping == 2 ? "B" : "A"), r, 10, juce::Colours::white, juce::Justification::centred, true); }
     glass (g, full);
 }
 
@@ -349,7 +449,7 @@ void FxCard::mouseUp (const juce::MouseEvent&)
 
 void FxCard::showPresets()
 {
-    static struct { int id = -1; std::array<float, kFxControls> values {}; } copied;         // shared by all windows
+    static struct { int id = -1; std::array<float, kFxControls> values {}; UnitFiles files; } copied;         // shared by all windows
     juce::PopupMenu m;
     if (id != fxEmpty)
     {
@@ -361,12 +461,13 @@ void FxCard::showPresets()
         m.addItem ("Reset to default", [this, where] { ui.proc.initialise (Kind::FxUnit, where); });
         m.addItem ("Save, rename or delete", [this, where] { ui.openBrowser (Kind::FxUnit, where); });
         m.addSeparator();
-        m.addItem ("Copy this effect", [this] { copied.id = id; for (int c = 0; c < (int) fxType (id).controls.size(); ++c) copied.values[(size_t) c] = ui.proc.fxValue (unit, c); });
+        m.addItem ("Copy this effect", [this] { copied.id = id; for (int c = 0; c < (int) fxType (id).controls.size(); ++c) copied.values[(size_t) c] = ui.proc.fxValue (unit, c); copied.files = ui.proc.unitFiles (unit); });
     }
     m.addItem (copied.id < 0 ? juce::String ("Paste effect") : "Paste " + juce::String (fxType (copied.id).name), copied.id >= 0, false, [this]
     {
         ui.proc.beginEdit(); ui.proc.setFx (unit, copied.id);
         for (int c = 0; c < (int) fxType (copied.id).controls.size(); ++c) ui.proc.setFxValue (unit, c, copied.values[(size_t) c]);
+        if (copied.id == fxFilter || copied.id == fxReverb) ui.proc.setUnitFiles (unit, copied.files);
         ui.proc.setValue (ui.proc.fxOnId (unit), 1); rebuild();
     });
     if (id != fxEmpty) m.addItem ("Clear this unit", [this] { ui.proc.setFx (unit, fxEmpty); tick(); });

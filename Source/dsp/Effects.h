@@ -61,6 +61,16 @@ struct DelayLine
     }
 };
 
+// Something an effect works with that takes long to make: an impulse response, a filter curve. Made off the audio thread. Whoever makes
+// one keeps a reference until the audio thread has dropped its own, so that memory is never freed there.
+struct FxAsset
+{
+    using Ptr = std::shared_ptr<FxAsset>;
+    explicit FxAsset (int fxId) : fx (fxId) {}
+    virtual ~FxAsset() = default;
+    const int fx;                                          // the effect it is meant for
+};
+
 class FxUnit
 {
 public:
@@ -69,6 +79,7 @@ public:
     virtual void prepare (float sampleRate) = 0;           // allocates; not on the audio thread
     virtual void reset() = 0;
     virtual void process (float* l, float* r, int n, const float* c, double bpm, int maxOver) = 0;      // c: control values in real units, see FxSpec.h
+    virtual void take (FxAsset::Ptr) {}                    // audio thread
     virtual float gainReduction() const { return 0; }
     virtual float bandGain (int) const { return 0; }       // in dB, of a compressor that works in bands
     const int type;
@@ -111,6 +122,7 @@ public:
     void process (float* l, float* r, int n, const Patch&, const float* mods, double bpm, const FxOrder& order, float glide);
 
     void install (int unit, int fxId);                     // message thread: puts an effect in a unit, if it is not there already
+    void give (int unit, FxAsset::Ptr);                    // message thread: something for the effect in the unit. Goes to the effect that is installed last
     void clean();                                          // message thread: deletes effects that have been swapped out
     float bandGain (int unit, int band) const { return bands[(size_t) unit][(size_t) band].load (std::memory_order_relaxed); }
     float gainReduction (int unit) const { return reduction[(size_t) unit].load (std::memory_order_relaxed); }
@@ -121,6 +133,7 @@ private:
     {
         std::unique_ptr<FxUnit> unit, incoming;            // incoming is guarded by the lock
         bool waiting = false;
+        FxAsset::Ptr asset; std::atomic<bool> delivery { false };         // guarded by the lock
         int installed = -1;                                // message thread: what was asked for last
         float active = 0, feed = -1;                       // feed: how far its input has been faded in. -1: not started
         std::array<float, kFxControls> raw {}, value {};
