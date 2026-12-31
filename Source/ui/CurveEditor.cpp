@@ -159,7 +159,7 @@ void CurveEditor::refresh()
 void CurveEditor::take (const juce::File& f) { failed = ! importCurve (ui, unit, canvas.slot, f); status = failed ? "Nothing was imported." : "Taken from " + f.getFileName() + "."; repaint(); }
 bool CurveEditor::isInterestedInFileDrag (const juce::StringArray& f) { return f.size() == 1 && samples::readable (juce::File (f[0])) && ! juce::File (f[0]).isDirectory(); }
 void CurveEditor::filesDropped (const juce::StringArray& f, int, int) { dropping = false; take (juce::File (f[0])); }
-bool CurveEditor::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::escapeKey) { close(); return true; } return false; }
+bool CurveEditor::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::escapeKey && ! ContextMenu::isOpen()) { close(); return true; } return false; }
 void CurveEditor::tick()
 {
     if (ui.proc.fxIn (unit) != fxFilter) { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<CurveEditor> (this)] { if (safe != nullptr) safe->close(); }); return; }        // the unit got another effect meanwhile

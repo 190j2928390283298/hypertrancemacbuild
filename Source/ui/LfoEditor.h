@@ -106,6 +106,7 @@ private:
     std::vector<PresetInfo> saved; std::vector<LfoShape> pictures; juce::StringArray names, groups;
     juce::String targets, status; bool failed = false;
     void show (int);
+    void showGrid();
     void refresh();
     int getNumRows() override { return names.size(); }
     void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;

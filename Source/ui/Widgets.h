@@ -20,6 +20,7 @@ struct Ui : private juce::Timer
     std::function<void (int lfo)> openLfoEditor;
     std::function<void()> openSampleEditor;
     std::function<void (int unit, int slot)> openCurveEditor;         // of a filter effect; slot 0 is shape A
+    std::function<void (int unit, int band)> openEqEditor;            // of a parametric EQ; band -1: none selected
     std::function<void (int dest)> openMatrix;           // shows what is patched to a destination
     std::function<void (std::function<void()>)> replacing;        // runs it, after asking if there are unsaved changes and the person wants to be asked
     std::function<void (const juce::String& title, const juce::String& text, const juce::String& yes, std::function<void()>)> confirm;       // asks, then does it
@@ -82,6 +83,7 @@ public:
     int labelSource = 0;                                 // a macro: its name can be dragged onto a knob, as the labels of LFOs and envelopes can
     int tagAt (juce::Point<float>) const;                // the source whose tag is there, or 0. A tag can be dragged onto another knob
     std::function<juce::String()> readout;               // instead of the parameter's own text
+    const juce::String& name() const { return caption; }
     bool showValueAlways = false, labelPlate = false;             // labelPlate: caption on a black tag, for busy backgrounds
 private:
     Ui& ui;

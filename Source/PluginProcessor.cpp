@@ -11,6 +11,13 @@ static juce::String formatValue (const ParamDef& d, float v)
 {
     const auto& id = d.id;
     auto ends = [&id] (const char* s) { return id.endsWith (s); };
+    if (id.startsWith ("fx_peq_") && id.length() > 8 && juce::CharacterFunctions::isDigit (id.getLastCharacter()))         // a band of the parametric EQ
+        switch (id[7])
+        {
+            case 'f': return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + " kHz" : (v < 100 ? juce::String (v, 1) : juce::String (juce::roundToInt (v))) + " Hz";
+            case 'q': return juce::String (v, v < 10 ? 2 : 1);
+            default:  return (v > 0.04f ? "+" : "") + juce::String (std::abs (v) < 0.04f ? 0.0f : v, 1) + " dB";
+        }
     if (ends ("cutoff") || ends ("_freq") || ends ("_lf") || ends ("_mf") || ends ("_hf") || ends ("_lx") || ends ("_hx"))
         return v >= 1000 ? juce::String (v / 1000, v >= 10000 ? 1 : 2) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
     if (id == "smp_size")                                     return juce::String (v, v < 10 ? 1 : 0) + " ms";
@@ -132,7 +139,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout Processor::createLayout (std
         {
             case ParamDef::Bool:   layout.add (std::make_unique<juce::AudioParameterBool> (pid, d.name, d.def > 0.5f)); break;
             case ParamDef::Choice:
-                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id == "fx_flt_type" ? std::vector<int> { 2 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56, 72 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
+                if (const std::vector<int> before = d.id == "fx_dist_type" ? std::vector<int> { 4 } : d.id == "fx_flt_type" ? std::vector<int> { 2 } : d.id.startsWith ("mx") && d.id.endsWith ("_dst") ? std::vector<int> { 32, 56, 72, 269 } : d.id.startsWith ("l") && d.id.endsWith ("_shape") ? std::vector<int> { 7 } : std::vector<int>(); ! before.empty() && juce::PluginHostType::getPluginLoadedAs() == wrapperType_VST3)
                 { layout.add (std::make_unique<GrownChoice> (pid, d.name, d.items, before)); break; }
                 layout.add (std::make_unique<juce::AudioParameterChoice> (pid, d.name, d.items, (int) d.def)); break;
             case ParamDef::Int:    layout.add (std::make_unique<juce::AudioParameterInt> (pid, d.name, (int) d.min, (int) d.max, (int) d.def,
@@ -186,7 +193,7 @@ Processor::Processor()
     for (auto& c : ccMap) c = -1;
     for (auto& s : scope) s = 0;
     for (int i = 0; i < 3; ++i) setShape (i, {});
-    for (auto& f : files) f.shape[0] = f.shape[1] = FilterShape::builtin ("Flat");
+    for (auto& f : files) { f.shape[0] = f.shape[1] = FilterShape::builtin ("Flat"); f.eq = std::make_shared<const EqSetup>(); }
     for (size_t i = 0; i < order.size(); ++i) order[i] = kDefaultFxOrder[i];
     sequenced.ensureSize (8192);
 
@@ -606,7 +613,7 @@ int Processor::variantOf (int u) const
 // ------------------------------------------- Curves and impulse responses
 void Processor::setFilterShape (int u, int which, FilterShape s) { s.tidy(); files[(size_t) u].shape[which] = std::make_shared<const FilterShape> (std::move (s)); refreshFiles(); }
 void Processor::setImpulse (int u, SampleSet::Ptr s) { files[(size_t) u].impulse = std::move (s); refreshFiles(); }
-void Processor::setUnitFiles (int u, const UnitFiles& f) { auto& mine = files[(size_t) u]; mine = f; for (auto& s : mine.shape) if (s == nullptr) s = FilterShape::builtin ("Flat"); refreshFiles(); }
+void Processor::setUnitFiles (int u, const UnitFiles& f) { auto& mine = files[(size_t) u]; mine = f; for (auto& s : mine.shape) if (s == nullptr) s = FilterShape::builtin ("Flat"); if (mine.eq == nullptr) mine.eq = std::make_shared<const EqSetup>(); refreshFiles(); }
 juce::Result Processor::readImpulse (const juce::File& f, SampleSet::Ptr& out, juce::String& remark)
 {
     Zone z; if (const auto r = samples::read (f, z); r.failed()) return r;
@@ -640,6 +647,31 @@ void Processor::previewImpulse (int u)
     const juce::SpinLock::ScopedLockType lock (introLock); std::swap (introSound, b); introRate = 0; introStop = false; introGain = 1; introPos = 0;
 }
 
+// ---------------------------------------------------------- Parametric EQ
+void Processor::setEq (int u, EqSetup e) { e.tidy(); if (e == eq (u)) return; files[(size_t) u].eq = std::make_shared<const EqSetup> (std::move (e)); refreshFiles(); }
+int Processor::addEqBand (int u, float hz, float db, int type)
+{
+    auto e = eq (u); const int b = e.unused(); if (b < 0 || fxIn (u) != fxParam) return -1;
+    beginEdit (Snapshot::sound); auto& q = e.band[(size_t) b]; q = {}; q.used = true; q.type = juce::jlimit (0, kNumEqTypes - 1, type); const bool level = eqTypeInfo (q.type).gain; q.slope = q.type == eqHighPass || q.type == eqLowPass ? 24 : 12;
+    setFxValue (u, peq::control (b, peq::freq), juce::jlimit (20.0f, 20000.0f, hz)); setFxValue (u, peq::control (b, peq::gain), level ? juce::jlimit (-30.0f, 30.0f, db) : 0.0f);
+    setFxValue (u, peq::control (b, peq::q), q.type == eqBell || q.type == eqBandPass ? 1.0f : q.type == eqNotch ? 3.0f : 0.70710678f); setFxValue (u, peq::control (b, peq::dyn), 0); setEq (u, e); return b;
+}
+void Processor::removeEqBand (int u, int b)
+{
+    auto e = eq (u); if (b < 0 || b >= kEqBands || ! e.band[(size_t) b].used) return;
+    beginEdit (Snapshot::sound); const int letter = unitLetter (u);
+    for (int i = 0; i < kNumMatrix; ++i)                       // a band that comes later in its place must not be moved by what was patched to this one
+        if (const auto at = fxPlaceOf (routing::get (*this, i).dst); at.letter == letter && at.control >= peq::control (b, 0) && at.control < peq::control (b + 1, 0)) for (auto* what : { "src", "via", "dst", "amt", "pol" }) setValue (routing::id (i, what), 0);
+    e.band[(size_t) b] = {}; setEq (u, e);
+}
+bool Processor::shownControl (int u, int c) const
+{
+    const int id = fxIn (u); if (c < 0 || c >= (int) fxType (id).controls.size() || controlLabel (id, variantOf (u), c) == nullptr) return false;
+    if (id == fxDist && c >= Distortion::x1) return distInfo ((int) fxValue (u, Distortion::type_)).extra[c - Distortion::x1] != nullptr;
+    if (id != fxParam || c < peq::first) return true;
+    const auto& b = eq (u).band[(size_t) ((c - peq::first) / 4)]; const int what = (c - peq::first) % 4; const auto& t = eqTypeInfo (b.type); return b.used && (what == peq::freq || (what == peq::q ? t.q : t.gain));
+}
+
 // Gives each unit what its effect needs, ready to run. Quick when nothing has changed.
 void Processor::refreshFiles()
 {
@@ -652,6 +684,11 @@ void Processor::refreshFiles()
         {
             now.a = f.shape[0].get(); now.b = f.shape[1].get(); if (was.fx == id && was.a == now.a && was.b == now.b) continue;
             auto a = std::make_shared<ShapeAsset>(); a->a = f.shape[0]; a->b = f.shape[1]; hand (u, a);
+        }
+        else if (id == fxParam)
+        {
+            now.a = f.eq.get(); if (was.fx == id && was.a == now.a) continue;
+            hand (u, std::make_shared<EqAsset> (f.eq));
         }
         else if (id == fxReverb)
         {
@@ -675,12 +712,14 @@ juce::ValueTree Processor::filesTree (int u) const
 {
     juce::ValueTree t ("UnitFiles"); t.setProperty ("unit", u, nullptr); const auto& f = files[(size_t) u];
     for (int k = 0; k < 2; ++k) if (f.shape[k]->name != "Flat") { juce::ValueTree s ("FilterShape"); s.setProperty ("slot", k, nullptr); s.setProperty ("name", f.shape[k]->name, nullptr); s.setProperty ("points", f.shape[k]->toString(), nullptr); t.appendChild (s, nullptr); }
+    if (f.eq->count() > 0) { juce::ValueTree e ("EqBands"); e.setProperty ("bands", f.eq->toString(), nullptr); t.appendChild (e, nullptr); }
     if (f.impulse != nullptr) { const int rule = prefs->embed.load(); t.appendChild (samples::toTree (*f.impulse, rule == 1 ? std::numeric_limits<juce::int64>::max() : rule == 2 ? 0 : 24LL * 1024 * 1024), nullptr); }
     return t;
 }
 void Processor::loadFiles (int u, const juce::ValueTree& t)
 {
     UnitFiles f; for (auto& s : f.shape) s = FilterShape::builtin ("Flat");
+    f.eq = std::make_shared<const EqSetup> (EqSetup::fromString (t.getChildWithName ("EqBands")["bands"].toString()));
     for (const auto& c : t)
     {
         if (c.hasType ("FilterShape")) { FilterShape s (c["name"].toString()); if (const auto b = c["points"].toString(); b.isEmpty()) { if (auto q = FilterShape::builtin (s.name)) f.shape[(int) c["slot"] == 1 ? 1 : 0] = q; } else if (FilterShape::fromString (b, s)) { s.tidy(); f.shape[(int) c["slot"] == 1 ? 1 : 0] = std::make_shared<const FilterShape> (std::move (s)); } }
@@ -693,7 +732,7 @@ void Processor::loadFiles (int u, const juce::ValueTree& t)
 juce::String Processor::destName (int d) const
 {
     int u = -1, control = -1;
-    if (d >= dFxControl && d < dDrive2) { u = kDefaultFxOrder[(size_t) ((d - dFxControl) / kFxControls)]; control = (d - dFxControl) % kFxControls; }
+    if (const auto at = fxPlaceOf (d); at.letter >= 0) { u = kDefaultFxOrder[(size_t) at.letter]; control = at.control; }
     else if (d >= dFxMain && d < dCoreX) { u = kDefaultFxOrder[(size_t) ((d - dFxMain) % 10)]; const auto& t = fxType (fxIn (u)); control = d < dFxMix ? t.main : t.mix; }
     if (u < 0) return choices::dests()[d];
     const int id = fxIn (u); const auto& t = fxType (id); const int letter = unitLetter (u);
@@ -702,8 +741,9 @@ juce::String Processor::destName (int d) const
     const char* called = controlLabel (id, variantOf (u), control); if (called == nullptr) return "FX " + unitName (u) + " (unused)"; juce::String label (called);
     if (id == fxFilter && control >= flt::band1) label = "Band " + label;
     if (id == fxDist && control >= Distortion::x1) { const auto* own = distInfo ((int) fxValue (u, Distortion::type_)).extra[control - Distortion::x1]; if (own == nullptr) return "FX " + unitName (u) + " (unused)"; label = own; }
+    if (id == fxParam && control >= peq::first) label = "band " + juce::String ((control - peq::first) / 4 + 1) + " " + (label == "Q" ? label : label.toLowerCase());
     if (id == fxComp && control >= t.find ("lg") && control <= t.find ("hg")) label << " gain";
-    static const std::map<int, const char*> brief { { fxDist, "Dist" }, { fxFilter, "FX filter" }, { fxComp, "Comp" } };
+    static const std::map<int, const char*> brief { { fxDist, "Dist" }, { fxFilter, "FX filter" }, { fxComp, "Comp" }, { fxParam, "Param EQ" } };
     const auto b = brief.find (id); int same = 0; for (int k = 0; k < kNumFx; ++k) same += fxIn (k) == id;
     return (b != brief.end() ? juce::String (b->second) : juce::String (t.name)) + " " + (label.length() > 1 && ! juce::CharacterFunctions::isUpperCase (label[1]) ? label.substring (0, 1).toLowerCase() + label.substring (1) : label) + (same > 1 ? " (" + unitName (u) + ")" : juce::String());
 }
@@ -847,7 +887,7 @@ void Processor::timerCallback()
 // ------------------------------------------------------------------- State
 juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
 {
-    auto usesFiles = [this] (int u) { const int id = fxIn (u); return (id == fxFilter && (int) fxValue (u, flt::type) == ffShape) || (id == fxReverb && (int) fxValue (u, rev::type) == rvConvolution); };
+    auto usesFiles = [this] (int u) { const int id = fxIn (u); return (id == fxFilter && (int) fxValue (u, flt::type) == ffShape) || (id == fxReverb && (int) fxValue (u, rev::type) == rvConvolution) || (id == fxParam && files[(size_t) u].eq->count() > 0); };
     juce::ValueTree tree ("HypertranceSynth");
     if (kind == Kind::FxUnit && unit.containsChar ('@'))         // written under the effect's own names, so it loads into any unit
     {
@@ -885,7 +925,7 @@ juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
         juce::StringArray o;
         for (int i : getFxOrder()) o.add (juce::String (i));
         tree.setProperty ("fxOrder", o.joinIntoString (" "), nullptr);
-        for (int u = 0; u < kNumFx; ++u) if (usesFiles (u) || (kind == Kind::Session && (files[(size_t) u].impulse != nullptr || files[(size_t) u].shape[0]->name != "Flat" || files[(size_t) u].shape[1]->name != "Flat"))) tree.appendChild (filesTree (u), nullptr);
+        for (int u = 0; u < kNumFx; ++u) if (usesFiles (u) || (kind == Kind::Session && (files[(size_t) u].impulse != nullptr || files[(size_t) u].eq->count() > 0 || files[(size_t) u].shape[0]->name != "Flat" || files[(size_t) u].shape[1]->name != "Flat"))) tree.appendChild (filesTree (u), nullptr);
     }
     if (kind == Kind::FxUnit) if (const int u = fxTypeForPrefix (unit); u >= 0 && usesFiles (u)) tree.appendChild (filesTree (u), nullptr);
     if (all || kind == Kind::Osc)
@@ -903,6 +943,7 @@ juce::ValueTree Processor::saveTree (Kind kind, const juce::String& unit) const
                 t.setProperty ("data", juce::Base64::toBase64 (raw.getData(), raw.getDataSize()), nullptr);
                 tree.appendChild (t, nullptr);
             }
+    if (all) { juce::StringArray lines; for (int i = 0; i < 3; ++i) for (bool levels : { false, true }) lines.add (juce::String (lfoGrid (i, levels))); tree.setProperty ("lfoGrids", lines.joinIntoString (" "), nullptr); }
     if (all) for (int i = 0; i < 3; ++i) if ((int) value ("l" + juce::String (i + 1) + "_shape") == kDrawnShape || (kind == Kind::Session && ! (shapes[(size_t) i] == LfoShape()))) tree.appendChild (shapeTree (i), nullptr);
     if ((all || kind == Kind::Sampler) && samples != nullptr && (kind != Kind::Patch || value ("smp_on") > 0.5f))
     {
@@ -958,6 +999,7 @@ void Processor::loadTree (const juce::ValueTree& tree, Kind kind, const juce::St
     {
         std::array<LfoShape, 3> next; for (const auto& t : tree) if (t.hasType ("LfoShape")) next[(size_t) juce::jlimit (0, 2, (int) t["lfo"])] = LfoShape::fromString (t["points"].toString(), t["name"].toString());
         for (int i = 0; i < 3; ++i) setShape (i, next[(size_t) i]);
+        const auto lines = juce::StringArray::fromTokens (tree["lfoGrids"].toString(), " ", {}); for (int i = 0; i < 3; ++i) for (bool levels : { false, true }) { const int k = 2 * i + (levels ? 1 : 0); setLfoGrid (i, levels, k < lines.size() ? lines[k].getIntValue() : 8); }
     }
     if (all || kind == Kind::Sampler) { const auto t = tree.getChildWithName ("Samples"); if (t.isValid() || kind != Kind::Sampler || tree.getNumChildren() == 0) setSampleSet (t.isValid() ? samples::fromTree (t) : nullptr); }
 
@@ -1218,6 +1260,15 @@ void Processor::randomiseEffect (int u)
         case fxPhaser: set ("rate", between (0.05f, 1.5f)); break;
         case fxFlanger: set ("rate", between (0.05f, 0.8f)); break;
         case fxChorus: set ("rate", between (0.2f, 2)); break;
+        case fxParam:                                         // a low cut and a few broad moves, as a starting point
+        {
+            EqSetup e; const int n = 4 + r.nextInt (3); for (int b = 0; b < n; ++b)
+            {
+                auto& q = e.band[(size_t) b]; q.used = true; q.type = b == 0 ? (int) eqHighPass : b == n - 1 ? (int) eqHighShelf : (int) eqBell; q.slope = b == 0 ? 24 : 12;
+                setFxValue (u, peq::control (b, peq::freq), b == 0 ? between (25, 60) : 120 * std::pow (90.0f, ((float) b - 1 + r.nextFloat()) / (float) (n - 1))); setFxValue (u, peq::control (b, peq::gain), b == 0 ? 0.0f : between (-7, 7)); setFxValue (u, peq::control (b, peq::q), b == 0 || b == n - 1 ? 0.70710678f : between (0.6f, 2.5f)); setFxValue (u, peq::control (b, peq::dyn), 0);
+            }
+            set ("scale", 1); set ("out", 0); set ("mix", 1); setEq (u, e); break;
+        }
         default: break;
     }
 }
@@ -1235,7 +1286,7 @@ Snapshot Processor::capture (Snapshot::Scope what) const
     s.order = getFxOrder();
     for (int i = 0; i < 2; ++i) { s.user[i] = user[i]; s.userName[i] = userName[i]; }
     s.presetName = presetName;
-    for (size_t i = 0; i < 3; ++i) s.shapes[i] = shapes[i];
+    for (size_t i = 0; i < 3; ++i) { s.shapes[i] = shapes[i]; for (int k = 0; k < 2; ++k) s.grids[i][k] = lfoGrids[i][(size_t) k]; }
     s.samples = samples; s.files = files;
     return s;
 }
@@ -1259,6 +1310,7 @@ void Processor::restore (const Snapshot& s)
     {
         setFxOrder (s.order);
         for (int i = 0; i < 2; ++i) { user[i] = s.user[i]; userName[i] = s.userName[i]; }
+        if (presetName != s.presetName) for (int i = 0; i < 3; ++i) for (int k = 0; k < 2; ++k) setLfoGrid (i, k == 1, s.grids[i][k]);       // a sound came with its own. Any other step leaves the grids as they were chosen since
         presetName = s.presetName;
         for (int i = 0; i < 3; ++i) setShape (i, s.shapes[i]);
         setSampleSet (s.samples); files = s.files;

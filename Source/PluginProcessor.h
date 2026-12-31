@@ -11,6 +11,7 @@
 #include "dsp/Effects.h"
 #include "dsp/Engine.h"
 #include "dsp/FilterShape.h"
+#include "dsp/ParamEq.h"
 #include "dsp/LfoShape.h"
 #include "dsp/Sequencer.h"
 
@@ -31,6 +32,7 @@ enum class Kind { Patch, Osc, FxChainKind, Seq, FxUnit, Session, Core, Sampler, 
 struct UnitFiles
 {
     FilterShape::Ptr shape[2];           // of the filter's Shape type; never null in the processor
+    EqSetup::Ptr eq;                     // what each band of a parametric EQ is; never null in the processor
     SampleSet::Ptr impulse;              // of the reverb's Convolution type: a set with one zone, or null. If its sample is null, its file is missing
 };
 
@@ -53,7 +55,7 @@ struct Snapshot
     FxOrder order;
     Wavetable::Ptr user[2];
     juce::String userName[2], presetName;
-    LfoShape shapes[3];
+    LfoShape shapes[3]; int grids[3][2] = {};
     SampleSet::Ptr samples;
     std::array<UnitFiles, kNumFx> files;
     SequenceState sequence;
@@ -129,6 +131,17 @@ public:
     const UnitFiles& unitFiles (int unit) const           { return files[(size_t) unit]; }
     void setFilterShape (int unit, int which, FilterShape);
     void setImpulse (int unit, SampleSet::Ptr);
+    const EqSetup& eq (int unit) const                    { return *files[(size_t) unit].eq; }
+    void setEq (int unit, EqSetup);
+    int addEqBand (int unit, float hz, float gainDb, int type = 0);       // one undo step by itself. The number of the band, or -1 if all are in use
+    void removeEqBand (int unit, int band);               // the same. Its routes in the router go with it
+    bool shownControl (int unit, int control) const;      // does the effect that is in the unit now have this control, as it is set?
+    // What the screen asks of the effects: a spectrum of one unit, and to hear one band alone
+    void watchUnit (int unit)                             { fx.watch (unit); }
+    int watchedUnit() const                               { return fx.watching(); }
+    const FxTap& unitTap() const                          { return fx.tap(); }
+    void soloBand (int unit, int band)                    { fx.solo (unit, band); }
+    int soloing() const                                   { return fx.soloing(); }
     void setUnitFiles (int unit, const UnitFiles&);
     static juce::Result readImpulse (const juce::File&, SampleSet::Ptr&, juce::String& remark);          // WAV, MP3 and whatever else can be decoded
     static juce::Result readFilterShape (const juce::File&, FilterShape&);
@@ -160,6 +173,10 @@ public:
 
     // --- Drawn LFO shapes and samples (message thread). Neither counts as an undo step by itself: call beginEdit() first
     const LfoShape& shape (int lfo) const                 { return shapes[(size_t) lfo]; }
+    // The grid each LFO is drawn on: columns and levels, 0 for none. It belongs to the LFO, so it is saved with sounds and projects
+    int lfoGrid (int lfo, bool levels) const              { return lfoGrids[(size_t) lfo][levels ? 1 : 0].load(); }
+    void keepLfoGrid (int lfo, bool levels, int lines)    { if (lines != lfoGrid (lfo, levels)) { setLfoGrid (lfo, levels, lines); updateHostDisplay (juce::AudioProcessorListener::ChangeDetails().withNonParameterStateChanged (true)); } }      // chosen by hand: the project has something to save
+    void setLfoGrid (int lfo, bool levels, int lines)     { lfoGrids[(size_t) lfo][levels ? 1 : 0] = juce::jlimit (0, 64, lines); }
     void setShape (int lfo, LfoShape);                    // heard at once if the LFO is set to Drawn
     const float* shapeTable (int lfo) const               { return shapeTables[(size_t) lfo]->data(); }
     SampleSet::Ptr sampleSet() const                      { return samples; }
@@ -254,6 +271,7 @@ private:
     std::vector<Wavetable::Ptr> tablePool;                // keeps tables alive so the audio thread never frees one
     Wavetable::Ptr user[2];
     juce::String userName[2];
+    std::array<std::array<std::atomic<int>, 2>, 3> lfoGrids { { { 8, 8 }, { 8, 8 }, { 8, 8 } } };
     std::array<LfoShape, 3> shapes, cleanShapes;
     std::array<LfoShape::TablePtr, 3> shapeTables, shapesPending, shapesPlaying;
     std::vector<LfoShape::TablePtr> shapePool;

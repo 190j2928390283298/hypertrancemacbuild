@@ -89,13 +89,14 @@ juce::ValueTree PresetBank::treeFor (Kind kind, const juce::String& called, cons
     {
         const int u = kDefaultFxOrder[(size_t) letter]; auto t = tree.getChildWithProperty ("unit", u); if (! t.isValid()) { t = juce::ValueTree ("UnitFiles"); t.setProperty ("unit", u, nullptr); tree.appendChild (t, nullptr); }
         if (what == "impulse") { if (! samples::impulses().contains (name)) return false; juce::ValueTree s ("Samples"); s.setProperty ("builtin", name, nullptr); t.appendChild (s, nullptr); return true; }
+        if (what == "bands") { const auto e = EqSetup::fromString (name); if (e.count() != juce::StringArray::fromTokens (name, ";", {}).size()) return false; juce::ValueTree s ("EqBands"); s.setProperty ("bands", e.toString(), nullptr); t.appendChild (s, nullptr); return true; }
         if (! FilterShape::builtins().contains (name)) return false;
         juce::ValueTree s ("FilterShape"); s.setProperty ("slot", what == "curveB" ? 1 : 0, nullptr); s.setProperty ("name", name, nullptr); t.appendChild (s, nullptr); return true;
     };
     for (const auto& token : juce::StringArray::fromTokens (body, " ", {}))
     {
         if (token.isEmpty()) continue;
-        if (const auto k = token.upToFirstOccurrenceOf ("=", false, false), what = k.fromLastOccurrenceOf (".", false, false); (what == "impulse" || what == "curveA" || what == "curveB") && (kind == Kind::Patch || kind == Kind::FxChainKind || kind == Kind::FxUnit))
+        if (const auto k = token.upToFirstOccurrenceOf ("=", false, false), what = k.fromLastOccurrenceOf (".", false, false); (what == "impulse" || what == "curveA" || what == "curveB" || what == "bands") && (kind == Kind::Patch || kind == Kind::FxChainKind || kind == Kind::FxUnit))
         {
             const int letter = k.containsChar ('.') ? k[0] - 'a' : 0;
             if (letter < 0 || letter >= kNumFx || ! file (letter, what, token.fromFirstOccurrenceOf ("=", false, false).replaceCharacter ('_', ' '))) complain (token);
@@ -114,7 +115,7 @@ juce::ValueTree PresetBank::treeFor (Kind kind, const juce::String& called, cons
             if (key.length() == 1)
             {
                 id = val == "none" ? (int) fxEmpty : -1;
-                const juce::StringArray types { "dist", "eq", "flt", "cho", "fla", "pha", "dly", "rev", "cmp", "wid" }; if (id < 0) id = types.indexOf (val);
+                const juce::StringArray types { "dist", "eq", "flt", "cho", "fla", "pha", "dly", "rev", "cmp", "wid", "peq" }; if (id < 0) id = types.indexOf (val);
                 if (id < 0) { complain (token); id = kDefaultFxOrder[(size_t) letter]; continue; }
                 const bool home = id == kDefaultFxOrder[(size_t) letter];
                 params.setProperty (k + "type", id == fxEmpty ? 0 : id + 1, nullptr); if (id != fxEmpty) params.setProperty (home ? juce::String (fxType (id).prefix) + "on" : k + "on", 1, nullptr);
@@ -154,6 +155,11 @@ juce::ValueTree PresetBank::treeFor (Kind kind, const juce::String& called, cons
             if (const auto r = ranges[known.indexOf (key)]; v < r.getStart() || v > r.getEnd()) complain (token + " is out of range");
             params.setProperty (key, v, nullptr);
             if (key == "fx_dist_type" && (int) v > dtCrush) typeControls (0, (int) v);         // the newer types have controls of their own
+        }
+        else if (const int c = kind == Kind::FxUnit && key.startsWith ("fx_peq_") ? fxType (fxParam).find (key.substring (7)) : -1; c >= 0)           // it has no parameters of its own name: whichever unit it is loaded into has them
+        {
+            const float v = val.getFloatValue(); const auto& t = fxType (fxParam).controls[(size_t) c]; if (v < t.min || v > t.max) complain (token + " is out of range");
+            params.setProperty (key, v, nullptr);
         }
         else complain (token);
     }
@@ -404,7 +410,7 @@ juce::Result PresetBank::bringIn (const juce::File& from, juce::String& name, Ki
     int k = kindIds().indexOf (xml->getStringAttribute ("kind")); if (k < 0) for (int i = 0; i < kindIds().size(); ++i) if (i != (int) Kind::Session && from.hasFileExtension (oldExtension ((Kind) i))) { k = i; break; }
     if (k < 0 || k == (int) Kind::Session) return juce::Result::fail ("It is not clear what kind of preset this is.");
     kind = (Kind) k; auto tree = juce::ValueTree::fromXml (*xml); juce::String unit;
-    if (kind == Kind::FxUnit) { const auto params = tree.getChildWithName ("Params"); for (int i = 0; i < kNumFx && unit.isEmpty(); ++i) if (params.getNumProperties() > 0 && params.getPropertyName (0).toString().startsWith (fxType (i).prefix)) unit = fxType (i).prefix; if (unit.isEmpty()) return juce::Result::fail ("It is not clear which effect this preset is for."); }
+    if (kind == Kind::FxUnit) { const auto params = tree.getChildWithName ("Params"); for (int i = 0; i < fxEmpty && unit.isEmpty(); ++i) if (params.getNumProperties() > 0 && params.getPropertyName (0).toString().startsWith (fxType (i).prefix)) unit = fxType (i).prefix; if (unit.isEmpty()) return juce::Result::fail ("It is not clear which effect this preset is for."); }
     const auto dir = folder (kind, unit); if (auto r = dir.createDirectory(); r.failed()) return r;
     const auto base = cleanName (from.getFileNameWithoutExtension()); name = base; if (name.isEmpty()) name = "Preset";
     for (int i = 2; dir.getChildFile (name + extension (kind)).exists() || dir.getChildFile (name + oldExtension (kind)).exists(); ++i) name = base + " " + juce::String (i);      // never over one that is there

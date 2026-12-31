@@ -1,5 +1,6 @@
 #include "Effects.h"
 #include "FilterFx.h"
+#include "ParamEq.h"
 #include "Reverbs.h"
 
 namespace ht
@@ -292,6 +293,7 @@ struct Compressor : FxUnit
     void reset() override { env = 0; share = -1; bands.reset(); }
     float gainReduction() const override { return share > 0.5f ? juce::jmax (0.0f, -bands.moved[0], -bands.moved[1], -bands.moved[2]) : env; }
     float bandGain (int b) const override { return share > 0.5f ? bands.moved[b] : 0; }
+    int numBands() const override { return 3; }
     enum { thresh, ratio, attack, release, makeup, mix };
     void process (float* l, float* r, int n, const float* q, double, int) override
     {
@@ -357,6 +359,7 @@ std::unique_ptr<FxUnit> FxUnit::make (int id, float rate)
         case fxReverb:  u = std::make_unique<ReverbFx>(); break;
         case fxComp:    u = std::make_unique<Compressor>(); break;
         case fxWiden:   u = std::make_unique<Widener>(); break;
+        case fxParam:   u = std::make_unique<ParamEq>(); break;
         default: return nullptr;                                          // an empty unit
     }
     u->prepare (rate);
@@ -430,11 +433,10 @@ void FxChain::readControls (int u, const Patch& p, const float* m, float glide)
     auto add = [&s, &t] (int control, float amount)
     {
         const auto& c = t.controls[(size_t) control]; auto& v = s.value[(size_t) control];
-        if (c.centre > 0) { if (! juce::exactlyEqual (amount, 0.0f)) v = c.toReal (c.to01 (v) + amount); }
+        if (c.centre > 0 || c.ratio) { if (! juce::exactlyEqual (amount, 0.0f)) v = c.toReal (c.to01 (v) + amount); }
         else v = juce::jlimit (c.min, c.max, v + (c.max - c.min) * amount);
     };
-    const float* each = m + dFxControl + letter * kFxControls;
-    for (int i = 0; i < count; ++i) if (t.controls[(size_t) i].type == FxControl::Float && ! juce::exactlyEqual (each[i], 0.0f)) add (i, each[i]);
+    for (int i = 0; i < count; ++i) if (const float by = m[fxControlDest (letter, i)]; t.controls[(size_t) i].type == FxControl::Float && ! juce::exactlyEqual (by, 0.0f)) add (i, by);
     if (id == fxFilter) s.value[(size_t) t.main] *= std::exp2 (8.0f * juce::jlimit (-1.5f, 1.5f, main));
     else add (t.main, main);
     add (t.mix, mix);
@@ -455,9 +457,13 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
     }
     else swapGain = juce::jmin (1.0f, swapGain + fade);
 
-    float dl[kFxChunk], dr[kFxChunk];
+    float dl[kFxChunk], dr[kFxChunk], heard[kFxChunk];
+    const int eye = watched.load (std::memory_order_relaxed), alone = soloed.load (std::memory_order_relaxed);
     for (int u : current)
     {
+        // Somebody is looking at this unit: what goes in is noted here, and what comes out when the turn ends, whichever way it ends
+        struct Note { FxTap& t; const float *in, *l, *r; int n; bool on; ~Note() { if (! on) return; auto at = t.at.load (std::memory_order_relaxed); for (int i = 0; i < n; ++i, ++at) { t.in[at % FxTap::kSize].store (in[i], std::memory_order_relaxed); t.out[at % FxTap::kSize].store (0.5f * (l[i] + r[i]), std::memory_order_relaxed); } t.at.store (at, std::memory_order_release); } } note { listened, heard, l, r, n, u == eye };
+        if (note.on) for (int i = 0; i < n; ++i) heard[i] = 0.5f * (l[i] + r[i]);
         auto& s = slots[(size_t) u]; const auto& q = patch.unit[u];
         const int wanted = (int) q.type - 1 < 0 ? (int) fxEmpty : (int) q.type - 1;
         if (s.active <= 0 && (s.unit == nullptr ? wanted != fxEmpty : s.unit->type != wanted))
@@ -502,6 +508,7 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
         std::copy (l, l + n, dl);
         std::copy (r, r + n, dr);
         readControls (u, patch, mods, glide);
+        s.unit->solo (alone >= 0 && alone / 100 == u ? alone % 100 : -1);
         s.unit->process (l, r, n, s.value.data(), bpm, maxOver);
         if (a0 < 1 || a < 1)
             for (int i = 0; i < n; ++i)
@@ -511,7 +518,7 @@ void FxChain::process (float* l, float* r, int n, const Patch& patch, const floa
                 r[i] = dr[i] + w * (r[i] - dr[i]);
             }
         reduction[(size_t) u].store (s.unit->gainReduction(), std::memory_order_relaxed);
-        for (int b = 0; b < 3; ++b) bands[(size_t) u][(size_t) b].store (s.unit->bandGain (b), std::memory_order_relaxed);
+        for (int b = 0, count = s.unit->numBands(); b < count; ++b) bands[(size_t) u][(size_t) b].store (s.unit->bandGain (b), std::memory_order_relaxed);
         if (a <= 0) { s.unit->reset(); s.feed = -1; }
     }
     if (gainStart < 1 || swapGain < 1)

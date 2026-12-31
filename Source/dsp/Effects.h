@@ -81,7 +81,9 @@ public:
     virtual void process (float* l, float* r, int n, const float* c, double bpm, int maxOver) = 0;      // c: control values in real units, see FxSpec.h
     virtual void take (FxAsset::Ptr) {}                    // audio thread
     virtual float gainReduction() const { return 0; }
-    virtual float bandGain (int) const { return 0; }       // in dB, of a compressor that works in bands
+    virtual float bandGain (int) const { return 0; }       // in dB, of a compressor that works in bands, or what the dynamics of an EQ band add
+    virtual int numBands() const { return 0; }
+    virtual void solo (int) {}                             // audio thread. Lets only the region of this band through; -1 for none
     const int type;
     static std::unique_ptr<FxUnit> make (int fxId, float sampleRate);
 };
@@ -113,6 +115,14 @@ private:
     static float levelMatch (int type, float drive);
 };
 
+// What goes into one unit and what comes out of it, for a spectrum on the screen. Written by the audio thread, read by the
+// screen. A sample that is overwritten while it is read is only a wrong pixel.
+struct FxTap
+{
+    static constexpr int kSize = 16384;
+    std::array<std::atomic<float>, kSize> in {}, out {}; std::atomic<juce::uint32> at { 0 };
+};
+
 class FxChain
 {
 public:
@@ -126,6 +136,11 @@ public:
     void clean();                                          // message thread: deletes effects that have been swapped out
     float bandGain (int unit, int band) const { return bands[(size_t) unit][(size_t) band].load (std::memory_order_relaxed); }
     float gainReduction (int unit) const { return reduction[(size_t) unit].load (std::memory_order_relaxed); }
+    void watch (int unit)                    { watched.store (unit); }             // -1: none. One at a time, and it costs nothing while nobody looks
+    int watching() const                     { return watched.load(); }
+    const FxTap& tap() const                 { return listened; }
+    void solo (int unit, int band)           { soloed.store (unit < 0 || band < 0 ? -1 : unit * 100 + band); }
+    int soloing() const                      { return soloed.load(); }              // unit * 100 + band, or -1
     std::atomic<int> maxOversampling { 3 };                // 0..3: no effect goes above 1x, 2x, 4x, 8x
 
 private:
@@ -143,7 +158,8 @@ private:
     std::vector<std::unique_ptr<FxUnit>> retired;          // guarded by the lock; its capacity is reserved, so the audio thread never allocates
     juce::SpinLock lock;
     std::array<std::atomic<float>, kNumFx> reduction {};
-    std::array<std::array<std::atomic<float>, 3>, kNumFx> bands {};
+    std::array<std::array<std::atomic<float>, kEqBands>, kNumFx> bands {};
+    std::atomic<int> watched { -1 }, soloed { -1 }; FxTap listened;
     FxOrder current = kDefaultFxOrder;
     float swapGain = 1;
     void readControls (int unit, const Patch&, const float* mods, float glide);

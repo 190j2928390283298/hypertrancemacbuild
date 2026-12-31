@@ -55,7 +55,9 @@ juce::Rectangle<float> Patcher::ringOf (const Knob& k) const
 void Patcher::offer()
 {
     offers.clear();
-    std::function<void (juce::Component&)> find = [&] (juce::Component& c) { for (auto* child : c.getChildren()) if (child->isVisible()) { if (auto* k = dynamic_cast<Knob*> (child)) { if (k->targets().valid()) offers.push_back ({ k, ringOf (*k).getSmallestIntegerContainer() }); } else find (*child); } };
+    // Knobs below an open editor cannot be reached, and would only shine through it
+    auto inFront = [this] (Knob& k) { auto* stage = getParentComponent(); auto layer = [stage] (juce::Component* c) { while (c != nullptr && c->getParentComponent() != stage) c = c->getParentComponent(); return c; }; auto* hit = stage->getComponentAt (stage->getLocalPoint (&k, k.getLocalBounds().getCentre())); return hit == nullptr || layer (hit) == layer (&k); };
+    std::function<void (juce::Component&)> find = [&] (juce::Component& c) { for (auto* child : c.getChildren()) if (child->isVisible()) { if (auto* k = dynamic_cast<Knob*> (child)) { if (k->targets().valid() && inFront (*k)) offers.push_back ({ k, ringOf (*k).getSmallestIntegerContainer() }); } else find (*child); } };
     if (auto* stage = getParentComponent()) find (*stage);
     repaint();
 }

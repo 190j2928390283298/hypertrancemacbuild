@@ -11,7 +11,7 @@ FxCard::FxCard (Ui& u, int index)
       presets ("Presets", "Presets for this effect, and copy, paste and clear.", [this] { showPresets(); })
 {
     for (juce::Component* c : { (juce::Component*) &on, (juce::Component*) &effect, (juce::Component*) &presets }) addAndMakeVisible (c);
-    static constexpr int menuOrder[] = { fxDist, fxComp, fxEq, fxFilter, fxPhaser, fxFlanger, fxChorus, fxWiden, fxDelay, fxReverb };
+    static constexpr int menuOrder[] = { fxDist, fxComp, fxEq, fxParam, fxFilter, fxPhaser, fxFlanger, fxChorus, fxWiden, fxDelay, fxReverb };
     for (int k : menuOrder) effect.addItem (fxType (k).name, k + 1);
     effect.addSeparator(); effect.addItem ("Empty", fxEmpty + 1);
     effect.setTooltip ("The effect in this unit. Any unit can hold any effect, more than once if you like. Settings are remembered when you change back.");
@@ -25,7 +25,7 @@ void FxCard::rebuild()
 {
     id = ui.proc.fxIn (unit); variant = variantNow(); const int dist = id == fxDist ? variant : -1;
     effect.setSelectedId (id + 1, juce::dontSendNotification);
-    knobs.clear(); controls.clear(); distMenu = nullptr; stops = {}; tail.clear(); sketched.clear(); curve.clear(); division = nullptr; time = nullptr; last.clear(); grabbed = -1;
+    knobs.clear(); controls.clear(); distMenu = bandMenu = nullptr; stops = {}; if (id != fxParam) eq.reset(); tail.clear(); sketched.clear(); curve.clear(); division = nullptr; time = nullptr; last.clear(); grabbed = -1;
     on.setVisible (id != fxEmpty);
     on.attach (ui, ui.proc.fxOnId (unit)); on.setTooltip ("Switch this effect on or off.");
     const auto& t = fxType (id);
@@ -67,6 +67,15 @@ void FxCard::rebuild()
         if (variant == rvConvolution && ! showBands) { controls.add (new ImpulseMenu (ui, unit)); addAndMakeVisible (controls.getLast()); }
         const std::vector<int> main { rev::size, rev::decay, rev::damp, rev::mix, rev::pre, rev::width, rev::character, rev::balance }, recorded { rev::start, rev::end, rev::damp, rev::mix, rev::pre, rev::width, rev::balance }, colors { rev::low, rev::mid, rev::high, rev::out };
         for (int c : showBands ? colors : variant == rvConvolution ? recorded : main) if (const auto* label = controlLabel (id, variant, c)) knob (c, label);
+    }
+    else if (id == fxParam)
+    {
+        if (eq == nullptr) { eq = std::make_unique<EqCanvas> (ui, unit, true); addAndMakeVisible (*eq); }
+        controls.add (bandMenu = new MenuBox (ui)); addAndMakeVisible (bandMenu); bandMenu->setTitle ("Band"); bandMenu->setTooltip ("Which band the knobs below belong to. Clicking its point in the graph does the same."); bandMenu->setTextWhenNothingSelected ("No band");
+        bandMenu->onChange = [this] { const int k = bandMenu->getSelectedId() - 1; if (k == 100) { if (const int b = ui.proc.addEqBand (unit, 1000, 0); b >= 0) eq->select (b); } else if (k >= 0) eq->select (k); refreshBands(); };
+        band = eq->selected(); bandKind = band < 0 ? -1 : ui.proc.eq (unit).band[(size_t) band].type;
+        if (band >= 0) { for (int k : { (int) peq::freq, (int) peq::gain, (int) peq::q }) if (ui.proc.shownControl (unit, peq::control (band, k))) knob (peq::control (band, k), t.controls[(size_t) peq::control (band, k)].label); } else { knob (peq::scale, "Scale"); knob (peq::out, "Output"); }
+        knob (peq::mix, "Mix"); refreshBands();
     }
     else if (id == fxDist)
     {
@@ -110,14 +119,26 @@ void FxCard::rebuild()
         if (! shown.empty()) for (auto* s : shown) { auto* k = knob (t.find (s), t.controls[(size_t) t.find (s)].label); if (id == fxDelay && time == nullptr) time = k; }
         else for (int c = 0; c < (int) t.controls.size(); ++c) knob (c, t.controls[(size_t) c].label);
     }
-    const bool paged = (id == fxComp && variant != cmClassic) || (id == fxFilter && (variant == ffBands || variant == ffShape)) || id == fxReverb;
-    bandsPage.setButtonText (id == fxFilter && variant == ffShape ? "Edit" : showBands ? "Main" : id == fxReverb ? "EQ" : "Bands"); if (paged) addAndMakeVisible (bandsPage); else removeChildComponent (&bandsPage);
-    bandsPage.setTooltip (id == fxFilter && variant == ffShape ? "Draw the two shapes, take them from a recording, and save them." : showBands ? "Back to the main controls." : id == fxReverb ? "The three bands that shape the reverb, and its loudness." : "Show the controls of the bands.");
+    const bool paged = (id == fxComp && variant != cmClassic) || (id == fxFilter && (variant == ffBands || variant == ffShape)) || id == fxReverb || id == fxParam;
+    bandsPage.setButtonText (id == fxParam || (id == fxFilter && variant == ffShape) ? "Edit" : showBands ? "Main" : id == fxReverb ? "EQ" : "Bands"); if (paged) addAndMakeVisible (bandsPage); else removeChildComponent (&bandsPage);
+    bandsPage.setTooltip (id == fxParam ? "The large graph, with every control of the bands and the spectrum." : id == fxFilter && variant == ffShape ? "Draw the two shapes, take them from a recording, and save them." : showBands ? "Back to the main controls." : id == fxReverb ? "The three bands that shape the reverb, and its loudness." : "Show the controls of the bands.");
     if (getWidth() > 0) resized();
     repaint();
 }
+void FxCard::refreshBands()
+{
+    if (bandMenu == nullptr || bandMenu->isPopupActive()) return;
+    juce::String key; for (int b = 0; b < kEqBands; ++b) if (const auto& q = ui.proc.eq (unit).band[(size_t) b]; q.used) key << b << ":" << q.type << ","; 
+    if (bandMenu->getProperties()["key"].toString() != key || bandMenu->getNumItems() == 0)
+    {
+        bandMenu->getProperties().set ("key", key); bandMenu->clear (juce::dontSendNotification); for (int b = 0; b < kEqBands; ++b) if (const auto& q = ui.proc.eq (unit).band[(size_t) b]; q.used) bandMenu->addItem (juce::String (b + 1) + "  " + eqTypeInfo (q.type).name, b + 1);
+        if (ui.proc.eq (unit).unused() >= 0) { bandMenu->addSeparator(); bandMenu->addItem ("Add a band", 101); }
+    }
+    if (bandMenu->getSelectedId() != eq->selected() + 1) bandMenu->setSelectedId (eq->selected() + 1, juce::dontSendNotification);
+}
 void FxCard::openPage()
 {
+    if (id == fxParam) { if (ui.openEqEditor) ui.openEqEditor (unit, eq != nullptr ? eq->selected() : -1); return; }
     if (id == fxFilter && variant == ffShape) { if (ui.openCurveEditor) ui.openCurveEditor (unit, 0); return; }
     showBands = ! showBands; juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<FxCard> (this)] { if (safe != nullptr) safe->rebuild(); });
 }
@@ -144,6 +165,7 @@ void FxCard::resized()
     auto r = getLocalBounds().withTrimmedTop (22).reduced (6, 0).withTrimmedBottom (5);
     const bool compact = knobs.size() <= 4;                               // one row of knobs leaves room for a taller graph
     graph = r.removeFromTop (id == fxEmpty ? r.getHeight() : r.getHeight() - (compact ? 68 : 113) - (controls.isEmpty() ? 4 : 27) - (stops[0] != nullptr ? 22 : 0));
+    if (eq != nullptr) eq->setBounds (graph);
     r.removeFromTop (4);
     if (! controls.isEmpty())
     {
@@ -184,7 +206,7 @@ void FxCard::paint (juce::Graphics& g)
     if (lit()) { const juce::Rectangle<float> tag (9, 4, 18, 14); g.setColour (volt); g.fillRect (tag); g.setColour (ice); g.fillRect (tag.withHeight (1)); }
     drawText (g, juce::String (position + 1).paddedLeft ('0', 2), { 9, 3, 18, 16 }, 10, lit() ? juce::Colours::white : juce::Colour (0xff56627c), juce::Justification::centred, true);
     g.setOpacity (1);
-    paintGraph (g, graph.toFloat());
+    if (id != fxParam) paintGraph (g, graph.toFloat());    // the parametric EQ has a graph of its own
     if (id == fxEmpty) return;
     if (lamp < 1) { g.setColour (veil.withMultipliedAlpha (1 - lamp)); g.fillRect (graph.toFloat().reduced (2)); }
 }
@@ -198,6 +220,11 @@ void FxCard::tick()
     if (const int now = ui.proc.fxIn (unit); now != id || variantNow() != variant) rebuild();
     showName();
     if (id == fxEmpty) return;
+    if (id == fxParam)
+    {
+        if (eq->selected() != band || (band >= 0 && ui.proc.eq (unit).band[(size_t) band].type != bandKind)) rebuild(); else refreshBands();
+        for (auto* k : knobs) motion::fade (*k, lit() ? 1.0f : 0.55f); for (auto* c : controls) motion::fade (*c, lit() ? 1.0f : 0.55f); return;
+    }
     std::vector<float> now { lit() ? 1.0f : 0.0f };
     for (int c = 0; c < (int) fxType (id).controls.size(); ++c) now.push_back (ui.proc.fxValue (unit, c));
     if (id == fxFilter || id == fxReverb)                      // and what it works with
@@ -467,7 +494,7 @@ void FxCard::showPresets()
     {
         ui.proc.beginEdit(); ui.proc.setFx (unit, copied.id);
         for (int c = 0; c < (int) fxType (copied.id).controls.size(); ++c) ui.proc.setFxValue (unit, c, copied.values[(size_t) c]);
-        if (copied.id == fxFilter || copied.id == fxReverb) ui.proc.setUnitFiles (unit, copied.files);
+        if (copied.id == fxFilter || copied.id == fxReverb || copied.id == fxParam) ui.proc.setUnitFiles (unit, copied.files);
         ui.proc.setValue (ui.proc.fxOnId (unit), 1); rebuild();
     });
     if (id != fxEmpty) m.addItem ("Clear this unit", [this] { ui.proc.setFx (unit, fxEmpty); tick(); });

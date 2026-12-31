@@ -35,6 +35,8 @@
 <FILE id="v14d00" name="Convolver.cpp" compile="1" resource="0" file="Source/dsp/Convolver.cpp"/>
 <FILE id="v14d01" name="Convolver.h" compile="0" resource="0" file="Source/dsp/Convolver.h"/>
 <FILE id="v14d02" name="FilterFx.cpp" compile="1" resource="0" file="Source/dsp/FilterFx.cpp"/>
+<FILE id="v16pa1d" name="ParamEq.cpp" compile="1" resource="0" file="Source/dsp/ParamEq.cpp"/>
+<FILE id="v16pa0d" name="ParamEq.h" compile="0" resource="0" file="Source/dsp/ParamEq.h"/>
 <FILE id="v14d03" name="FilterFx.h" compile="0" resource="0" file="Source/dsp/FilterFx.h"/>
 <FILE id="v14d04" name="FilterShape.cpp" compile="1" resource="0" file="Source/dsp/FilterShape.cpp"/>
 <FILE id="v14d05" name="FilterShape.h" compile="0" resource="0" file="Source/dsp/FilterShape.h"/>
@@ -74,6 +76,8 @@
 <FILE id="hcpgec" name="CorePage.cpp" compile="1" resource="0" file="Source/ui/CorePage.cpp"/>
 <FILE id="bpgeoo" name="CorePage.h" compile="0" resource="0" file="Source/ui/CorePage.h"/>
 <FILE id="v14u01" name="CurveEditor.cpp" compile="1" resource="0" file="Source/ui/CurveEditor.cpp"/>
+<FILE id="v16eq1u" name="EqEditor.cpp" compile="1" resource="0" file="Source/ui/EqEditor.cpp"/>
+<FILE id="v16eq0u" name="EqEditor.h" compile="0" resource="0" file="Source/ui/EqEditor.h"/>
 <FILE id="v14u02" name="CurveEditor.h" compile="0" resource="0" file="Source/ui/CurveEditor.h"/>
 <FILE id="lfoedc" name="LfoEditor.cpp" compile="1" resource="0" file="Source/ui/LfoEditor.cpp"/>
 <FILE id="lfoedh" name="LfoEditor.h" compile="0" resource="0" file="Source/ui/LfoEditor.h"/>

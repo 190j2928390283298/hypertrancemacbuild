@@ -58,6 +58,7 @@ inline juce::String helpFor (const juce::String& id)
         { "fx_dly_pp", "Bounces the repeats between left and right." }, { "fx_dly_div", "Delay length in musical time." },
         { "fx_dly_time", "Delay length when Sync is off." }, { "fx_wid_haas", "Delays the right channel for extra width. Check in mono: some notes may thin out." },
         { "fx_wid_width", "0% is mono, 100% unchanged, 200% widest." }, { "fx_rev_damp", "How quickly the highs fade in the tail." },
+        { "fx_peq_scale", "Scales the gain of all bands at once. 0% is flat, 200% twice as much." }, { "fx_peq_out", "Loudness after the EQ." },
         { "fx_rev_type", "The kind of reverb. Each is built in its own way; Convolution uses the recorded sound of a real space or object." }, { "fx_rev_pre", "How long the reverb waits before it begins. Keeps the note itself clear." },
         { "fx_rev_width", "0% is mono, 100% as it is, 200% widest. Only the reverb changes." }, { "fx_rev_out", "Loudness of the reverb. The dry sound is not touched." },
         { "fx_rev_bal", "Between the first reflections and the tail. In the middle both are at full level." }, { "fx_rev_start", "Where in the recording the impulse response begins." }, { "fx_rev_end", "Where it ends. A shorter response is a tighter reverb and costs less." },
@@ -81,6 +82,8 @@ inline juce::String helpFor (const juce::String& id)
         { "seq_latch", "Keeps playing after you release the keys." }, { "seq_gate", "Scales the length of every step." },
     };
     if (const auto it = exact.find (id); it != exact.end()) return it->second;
+    if (id.startsWith ("fx_peq_") && id.length() > 8 && juce::CharacterFunctions::isDigit (id.getLastCharacter()))          // a band of the parametric EQ
+        return id[7] == 'f' ? "Frequency of this band. Drag its point sideways for the same." : id[7] == 'g' ? "How much this band lifts or cuts." : id[7] == 'q' ? "How narrow it is. For a high or low pass and for shelves: the peak at the edge." : "How far the loudness of this band moves its gain. 0 dB: not at all. Below 0 it tames loud passages, above 0 it brings them out.";
 
     static const std::pair<const char*, const char*> endings[] =
     {

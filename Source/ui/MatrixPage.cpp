@@ -30,7 +30,7 @@ namespace
         return narrow (d) ? juce::String::charToString ((juce::juce_wchar) ('A' + (d - dFxMain) % 10)) : choices::dests()[d];
     }
     // The controls of an effects unit share one socket, the one marked with its letter, and Drive 2 sits with Drive 1
-    constexpr int jackOf (int d) { return d == dDrive2 ? (int) dDrive1 : d >= dFxControl && d < dDrive2 ? dFxMain + (d - dFxControl) / kFxControls : d; }
+    constexpr int jackOf (int d) { return d == dDrive2 ? (int) dDrive1 : fxPlaceOf (d).letter >= 0 ? dFxMain + fxPlaceOf (d).letter : d; }
     constexpr int kNumJacks = dFxControl;
 
     float smoothTowards (float now, float target) { return std::abs (target - now) < 0.004f ? target : now + (target - now) * 0.5f; }
@@ -184,21 +184,21 @@ void PatchBay::advance (int steps)
         if (! c.on || c.rope.asleep()) continue;
         for (int k = 0; k < steps; ++k) c.rope.step (kFloor);
         const auto now = areaOf (c.rope);
-        repaint (now.getUnion (c.drawn));
+        front.repaint (now.getUnion (c.drawn));
         c.drawn = now;
     }
     if (mode == Mode::plugging)
     {
         const auto before = areaOf (hand);
         for (int k = 0; k < steps; ++k) hand.step (kFloor);
-        repaint (before.getUnion (areaOf (hand)));
+        front.repaint (before.getUnion (areaOf (hand)));
     }
     for (auto& g : ghosts)
     {
         for (int k = 0; k < steps; ++k) g.rope.step (g.falling ? 700.0f : kFloor);
         g.life -= (float) steps * Rope::kStep * (g.falling ? 2.4f : 3.6f);
         const auto now = areaOf (g.rope);
-        repaint (now.getUnion (g.drawn)); g.drawn = now;
+        front.repaint (now.getUnion (g.drawn)); g.drawn = now;
     }
     ghosts.erase (std::remove_if (ghosts.begin(), ghosts.end(), [] (auto& g) { return g.life <= 0; }), ghosts.end());
 }
@@ -327,7 +327,7 @@ void PatchBay::finishPlugging()
     const auto r = routing::get (ui.proc, slot);
     const Jack to = snap.valid() ? snap : jackAt (mouse, 24);
     const auto colour = cableColour (slot >= 0 ? r.src : pressed.output ? pressed.index : to.valid() && to.output ? to.index : 0);
-    mode = Mode::idle; grabbed = -1; snap = {};
+    mode = Mode::idle; grabbed = -1; snap = {}; front.repaint (areaOf (hand));
     hover = to; refreshStrip();
     auto explain = [this] (routing::Result why)
     {
@@ -388,7 +388,7 @@ void PatchBay::contact (int slot)                     // both sockets of a cable
 }
 void PatchBay::lightMoved (int key)
 {
-    if (key >= 500) { if (cables[(size_t) key - 500].on) repaint (areaOf (cables[(size_t) key - 500].rope)); return; }
+    if (key >= 500) { if (cables[(size_t) key - 500].on) front.repaint (areaOf (cables[(size_t) key - 500].rope)); return; }
     const Jack j { key % 200 < 100, key % 100 };
     dirty (juce::Rectangle<float> (kJack * 2, kJack * 2).withCentre (j.output ? outputJack (j.index) : inputJack (j.index)));
 }
@@ -398,6 +398,7 @@ void PatchBay::cancelPlugging()
     if (mode == Mode::plugging && grabbed >= 0) { cables[(size_t) grabbed].rope = hand; const auto [a, b] = endsOf (grabbed); cables[(size_t) grabbed].rope.setEnds (a, b); }
     else if (mode == Mode::plugging) dropGhost (hand, cableColour (pressed.output ? pressed.index : 0), false, pressed.output ? outputJack (pressed.index) : inputJack (pressed.index));
     if (mode == Mode::depth) { ui.proc.apvts.getParameter (routing::id (grabbed, "amt"))->endChangeGesture(); cables[(size_t) grabbed].rope.letGo(); }
+    if (mode == Mode::plugging) front.repaint (areaOf (hand));             // it may have been held over another part of the page
     mode = Mode::idle; grabbed = -1; snap = {}; repaint();
 }
 
@@ -834,11 +835,20 @@ void PatchBay::paint (juce::Graphics& g)
     backdrop.draw (g, *this, [this] (juce::Graphics& b) { paintBackground (b); });
     paintJacks (g);
 
-    // The strip is part of the back wall of the workspace. Cables always pass in front of it.
-    const auto clip = g.getClipBounds();
-    const auto strip = kStrip.withHeight (selection.slot >= 0 && mode != Mode::plugging ? kStrip.getHeight() : 44.0f);
-    if (clip.toFloat().intersects (strip)) { lcd (g, strip); glass (g, strip); }
+    // The strip is part of the back wall of the workspace. Cables always pass in front of it, and in front of the controls on it.
+    if (const auto strip = stripArea(); g.getClipBounds().toFloat().intersects (strip)) { lcd (g, strip); glass (g, strip); }
+    if (nothingPatched())
+    {
+        skin().emptyBay (g, kWork);
+        drawText (g, "Nothing is patched yet. Drag from any output to any input.", kWork.withTrimmedTop (170).withHeight (20), 10, juce::Colours::white, juce::Justification::centred, true);
+    }
+}
+juce::Rectangle<float> PatchBay::stripArea() const { return kStrip.withHeight (selection.slot >= 0 && mode != Mode::plugging ? kStrip.getHeight() : 44.0f); }
+bool PatchBay::nothingPatched() const { return mode != Mode::plugging && ghosts.empty() && std::none_of (cables.begin(), cables.end(), [] (const Cable& c) { return c.on; }); }
 
+void PatchBay::paintFront (juce::Graphics& g)
+{
+    const auto clip = g.getClipBounds(); const auto strip = stripArea();
     Point phase; const float scale = pixels (g, phase); int made = 0;
 
     // Selected and hovered cables are drawn last, so they sit on top of the bundle.
@@ -882,11 +892,6 @@ void PatchBay::paint (juce::Graphics& g)
         paintCable (g, hand, col, 1, true);
         paintPlug (g, hand.nodes().front(), hand.at (0.09f), col, 1);
         paintPlug (g, hand.nodes().back(), hand.at (0.91f), col, 1);
-    }
-    else if (n == 0 && ghosts.empty())
-    {
-        skin().emptyBay (g, kWork);
-        drawText (g, "Nothing is patched yet. Drag from any output to any input.", kWork.withTrimmedTop (170).withHeight (20), 10, juce::Colours::white, juce::Justification::centred, true);
     }
 }
 
@@ -991,18 +996,19 @@ MatrixPage::MatrixPage (Ui& u) : list (u, selection), bay (u, selection), router
 {
     for (juce::Component* c : { (juce::Component*) &list, (juce::Component*) &bay, (juce::Component*) &router }) addChildComponent (c);
     addAndMakeVisible (listView); addAndMakeVisible (cableView);
+    addChildComponent (bay.front);                        // after everything else, so that it lies in front of it
     selection.changed = [this] { list.selectionChanged(); bay.selectionChanged(); router.selectionChanged(); };
     router.setMouseClickGrabsKeyboardFocus (false);
     showCables (ui.proc.settings().getValue ("matrixView") == "cables");
 }
 void MatrixPage::resized()
 {
-    list.setBounds (0, 0, 1240, 660); bay.setBounds (0, 0, 1240, 419); router.setBounds (4, 421, 1232, 235);
+    list.setBounds (0, 0, 1240, 660); bay.setBounds (0, 0, 1240, 419); bay.front.setBounds (getLocalBounds()); router.setBounds (4, 421, 1232, 235);
     listView.setBounds (1122, 5, 46, 14); cableView.setBounds (1169, 5, 60, 14);
 }
 void MatrixPage::showCables (bool cables)
 {
-    list.setVisible (! cables); bay.setVisible (cables); router.setVisible (cables);
+    list.setVisible (! cables); bay.setVisible (cables); bay.front.setVisible (cables); router.setVisible (cables);
     listView.setToggleState (! cables, juce::dontSendNotification); cableView.setToggleState (cables, juce::dontSendNotification);
     ui.proc.settings().setValue ("matrixView", cables ? "cables" : "list");
     wake();

@@ -329,8 +329,7 @@ void forEachTarget (const Processor& p, const std::function<void (int, const juc
     for (int letter = 0; letter < kNumFx; ++letter)
     {
         const int u = kDefaultFxOrder[(size_t) letter], id = p.fxIn (u); const auto title = unitName (u) + "  " + fxType (id).name;
-        const auto* extra = id == fxDist ? distInfo ((int) p.fxValue (u, 0)).extra : nullptr;
-        for (int c = 0; c < (int) fxType (id).controls.size(); ++c) if (const int d = fxDest (letter, id, c); d != dOff && controlLabel (id, p.variantOf (u), c) != nullptr && (extra == nullptr || c < Distortion::x1 || extra[c - Distortion::x1] != nullptr)) f (d, p.destName (d), title, u);
+        for (int c = 0; c < (int) fxType (id).controls.size(); ++c) if (const int d = fxDest (letter, id, c); d != dOff && p.shownControl (u, c)) f (d, p.destName (d), title, u);
     }
 }
 TargetChoice::TargetChoice (Ui& u, const juce::String& id) : Choice (u, id), Ticking (u), ui (u), param (*u.proc.apvts.getParameter (id))
@@ -341,7 +340,7 @@ TargetChoice::TargetChoice (Ui& u, const juce::String& id) : Choice (u, id), Tic
 }
 void TargetChoice::refresh()
 {
-    const int now = juce::roundToInt (param.convertFrom0to1 (param.getValue())); juce::String key (now); for (int u = 0; u < kNumFx; ++u) { const int id = ui.proc.fxIn (u); key << "," << id; if (id == fxDist) key << ":" << (int) ui.proc.fxValue (u, 0); else if (id == fxFilter || id == fxReverb) key << ":" << ui.proc.variantOf (u); }
+    const int now = juce::roundToInt (param.convertFrom0to1 (param.getValue())); juce::String key (now); for (int u = 0; u < kNumFx; ++u) { const int id = ui.proc.fxIn (u); key << "," << id; if (id == fxDist) key << ":" << (int) ui.proc.fxValue (u, 0); else if (id == fxParam) for (const auto& b : ui.proc.eq (u).band) key << (b.used ? b.type : -1); else if (id == fxFilter || id == fxReverb) key << ":" << ui.proc.variantOf (u); }
     if (key == shownFor) return;
     shownFor = key; clear (juce::dontSendNotification); addSectionHeading ("No target"); addItem ("Off", 1);          // every column begins with a heading, so that they line up
     juce::PopupMenu part; juce::String group; int unit = -1; bool effects = false;

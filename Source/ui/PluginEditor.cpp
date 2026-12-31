@@ -331,6 +331,7 @@ Editor::Editor (Processor& p) : AudioProcessorEditor (p), proc (p), ui (p), oscP
     ui.openLfoEditor = [this] (int lfo) { openLfoEditor (lfo); };
     ui.openSampleEditor = [this] { openSampleEditor(); };
     ui.openCurveEditor = [this] (int unit, int slot) { openCurveEditor (unit, slot); };
+    ui.openEqEditor = [this] (int unit, int band) { openEqEditor (unit, band); };
     ui.openMatrix = [this] (int dest) { closeOverlay(); showTab (3); matrixPage.focusDestination (dest); };
     ui.typingDone = [this] { settleKeyboard(); };
     ui.replacing = [this] (std::function<void()> go)
@@ -421,7 +422,7 @@ void Editor::closeOverlay()
     matrixPage.wake();
     if (isShowing() && ! motion::reduced())
     {
-        collapse = std::make_unique<motion::Collapse> (juce::Rectangle<int> (0, kHeader, kWidth, kPage).reduced (60, 26), [safe = juce::Component::SafePointer<Editor> (this)] { if (safe != nullptr) safe->collapse.reset(); });
+        collapse = std::make_unique<motion::Collapse> (overlay->getHeight() < kPage ? overlay->getBounds().reduced (4, 3) : juce::Rectangle<int> (0, kHeader, kWidth, kPage).reduced (60, 26), [safe = juce::Component::SafePointer<Editor> (this)] { if (safe != nullptr) safe->collapse.reset(); });
         content.addAndMakeVisible (*collapse); collapse->setBounds (0, 0, kWidth, bottom());
     }
     juce::MessageManager::callAsync ([old = std::shared_ptr<juce::Component> (overlay.release())] {});    // may be called from inside the overlay
@@ -474,10 +475,10 @@ void Editor::openBrowser (Kind k, const juce::String& unit)
 }
 // The panel is there and working from the first moment. For its first sixth of a second a picture of it
 // unrolls on top, which passes every click through.
-void Editor::present (std::unique_ptr<juce::Component> panel)
+void Editor::present (std::unique_ptr<juce::Component> panel, int tall)
 {
     collapse.reset();
-    const juce::Rectangle<int> area (0, kHeader, kWidth, kPage); const bool animate = isShowing() && ! motion::reduced();
+    const juce::Rectangle<int> area (0, kHeader, kWidth, tall); const bool animate = isShowing() && ! motion::reduced();
     const float scale = juce::Component::getApproximateScaleFactorForComponent (&content);
     const auto before = animate ? content.createComponentSnapshot (area, true, scale) : juce::Image();
     overlay = std::move (panel);
@@ -485,7 +486,7 @@ void Editor::present (std::unique_ptr<juce::Component> panel)
     content.addAndMakeVisible (*overlay); overlay->setBounds (area); theme::Halo::attach (*overlay);
     if (overlay->isShowing()) overlay->grabKeyboardFocus();
     if (! animate) return;
-    curtain = std::make_unique<motion::Curtain> (before, content.createComponentSnapshot (area, true, scale), area.withZeroOrigin().reduced (60, 26), [safe = juce::Component::SafePointer<Editor> (this)] { if (safe != nullptr) safe->curtain.reset(); });
+    curtain = std::make_unique<motion::Curtain> (before, content.createComponentSnapshot (area, true, scale), tall < kPage ? area.withZeroOrigin().reduced (4, 3) : area.withZeroOrigin().reduced (60, 26), [safe = juce::Component::SafePointer<Editor> (this)] { if (safe != nullptr) safe->curtain.reset(); });
     content.addAndMakeVisible (*curtain); curtain->setBounds (area);
 }
 void Editor::openTableEditor (int osc)
@@ -507,6 +508,11 @@ void Editor::openCurveEditor (int unit, int slot)
 {
     closeOverlay();
     present (std::make_unique<CurveEditor> (ui, unit, slot, [this] { closeOverlay(); }));
+}
+void Editor::openEqEditor (int unit, int band)
+{
+    closeOverlay(); if (tab != tabFx) showTab (tabFx);
+    present (std::make_unique<EqEditor> (ui, unit, band, [this] { closeOverlay(); }), EqEditor::kTall);        // over the cards only: the LFOs and envelopes below stay in reach
 }
 void Editor::playIntro()
 {

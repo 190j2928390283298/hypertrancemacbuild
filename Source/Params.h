@@ -69,8 +69,10 @@ namespace choices
         d.addArray ({ "Core X", "Core Y", "Core amount", "Core tune" });
         d.addArray ({ "LFO 3 rate", "Smp level", "Smp pan", "Smp pitch", "Smp pos", "Smp size", "Smp density", "Smp spray", "Smp random", "Smp detune", "Smp spread", "Smp scan" });
         // Every control of every effects unit (version 12). What control 5 of unit C is depends on the effect in it: see fxDest and destName
-        for (int u = 0; u < kNumFx; ++u) for (int c = 0; c < kFxControls; ++c) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + u)) + " control " + juce::String (c + 1));
+        for (int u = 0; u < kNumFx; ++u) for (int c = 0; c < kOldFxControls; ++c) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + u)) + " control " + juce::String (c + 1));
         d.add ("Drive 2");
+        // The controls that units gained in version 16, for the parametric EQ
+        for (int u = 0; u < kNumFx; ++u) for (int c = kOldFxControls; c < kFxControls; ++c) d.add ("FX " + juce::String::charToString ((juce::juce_wchar) ('A' + u)) + " control " + juce::String (c + 1));
         return d;
     }
 }
@@ -90,13 +92,24 @@ enum Dest { dOff, dPitch, dPitch1, dPitch2, dPos1, dPos2, dLvl1, dLvl2, dPan1, d
             dDist, dFxCut, dDelayMix, dRevMix, dWidth,        // these five move every effect of their kind
             dFxMain, dFxMix = dFxMain + 10, dCoreX = dFxMix + 10, dCoreY, dCoreAmt, dCoreTune,
             dLfo3, dSmpLevel, dSmpPan, dSmpPitch, dSmpPlace, dSmpSize, dSmpDens, dSmpSpray, dSmpGrainPitch, dSmpDetune, dSmpSpread, dSmpSpeed,
-            dFxControl, dDrive2 = dFxControl + kNumFx * kFxControls, kNumDests };      // dFxMain + 0 is unit A. dFxControl + letter * kFxControls + control
+            dFxControl, dDrive2 = dFxControl + kNumFx * kOldFxControls,
+            dFxMore, kNumDests = dFxMore + kNumFx * (kFxControls - kOldFxControls) };      // dFxMain + 0 is unit A. For dFxControl and dFxMore see below
+
+// The targets of a unit's controls are in two blocks: the first twenty of every unit, and the ones that came later
+constexpr int fxControlDest (int letter, int control) { return control < kOldFxControls ? dFxControl + letter * kOldFxControls + control : dFxMore + letter * (kFxControls - kOldFxControls) + control - kOldFxControls; }
+struct FxPlace { int letter = -1, control = -1; };
+constexpr FxPlace fxPlaceOf (int dest)
+{
+    if (dest >= dFxControl && dest < dDrive2) return { (dest - dFxControl) / kOldFxControls, (dest - dFxControl) % kOldFxControls };
+    constexpr int more = kFxControls - kOldFxControls; if (dest >= dFxMore && dest < kNumDests) return { (dest - dFxMore) / more, kOldFxControls + (dest - dFxMore) % more };
+    return {};
+}
 
 // The target that moves one control of a unit that holds the effect `id`, or dOff for switches and lists. The two that existed before version 12 keep their old target
 inline int fxDest (int letter, int id, int control)
 {
     const auto& t = fxType (id); if (control < 0 || control >= (int) t.controls.size() || t.controls[(size_t) control].type != FxControl::Float || t.controls[(size_t) control].steady) return dOff;
-    return control == t.main ? dFxMain + letter : control == t.mix ? dFxMix + letter : dFxControl + letter * kFxControls + control;
+    return control == t.main ? dFxMain + letter : control == t.mix ? dFxMix + letter : fxControlDest (letter, control);
 }
 
 struct ParamDef
@@ -352,7 +365,7 @@ void forEachParam (Patch& p, F&& f)
     for (int i = 0; i < kNumFx; ++i)
     {
         const int u = kDefaultFxOrder[(size_t) i];
-        for (int c = kFirstFxControls; c < kFxControls; ++c) fl ("fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_c" + S (c + 1), "FX " + unitName (u) + " Control " + S (c + 1), p.unit[u].c[c], 0, 1, 0.5f);
+        for (int c = kFirstFxControls; c < kOldFxControls; ++c) fl ("fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_c" + S (c + 1), "FX " + unitName (u) + " Control " + S (c + 1), p.unit[u].c[c], 0, 1, 0.5f);
     }
 
     // Version 14: a way straight to the output for every source, and more filters and reverbs
@@ -363,5 +376,13 @@ void forEachParam (Patch& p, F&& f)
     ch ("noise_out", "Noise Route", p.out.noise, ways, 0);
     ch ("smp_out", "Sampler Route", p.out.smp, ways, 0);
     for (int i = 0; i < kNumFx; ++i) effect (i, 7);
+
+    // Version 16: more room in every unit, for the bands of the parametric EQ
+    version = 8;
+    for (int i = 0; i < kNumFx; ++i)
+    {
+        const int u = kDefaultFxOrder[(size_t) i];
+        for (int c = kOldFxControls; c < kFxControls; ++c) fl ("fx_" + S::charToString ((juce::juce_wchar) ('a' + i)) + "_c" + S (c + 1), "FX " + unitName (u) + " Control " + S (c + 1), p.unit[u].c[c], 0, 1, 0.5f);
+    }
 }
 } // namespace ht

@@ -1293,6 +1293,7 @@ static void dumpParams() { Patch d; forEachParam (d, [] (const ParamDef& q, floa
 #include "Version13.h"
 #include "Version14.h"
 #include "Version15.h"
+#include "Version16.h"
 
 int main (int argc, char** argv)
 {
@@ -1304,9 +1305,11 @@ int main (int argc, char** argv)
     if (args[0] == "--v12") { testVersion12 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--v14") { testVersion14 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--dragcost") { testCableCost (args[1].isEmpty() ? juce::File() : juce::File (args[1])); return 0; }
+    if (args[0] == "--v16") { testVersion16 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--v15") { testVersion15 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--menus") { menuPictures (juce::File (args[1])); return 0; }
     if (args[0] == "--new14") { screens14 (juce::File (args[1])); return 0; }
+    if (args[0] == "--new16") { screens16 (juce::File (args[1])); return 0; }
     if (args[0] == "--reverbs") { reportReverbs(); return 0; }
     if (args[0] == "--v13") { testVersion13 (args[1]); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--sphere") { sphereCosts(); return 0; }
@@ -1336,7 +1339,7 @@ int main (int argc, char** argv)
         std::cout << "Distortion" << std::endl; testDistortion(); std::cout << "Rack" << std::endl; testRack(); std::cout << "Engine Core" << std::endl; testCore(); std::cout << "Real time" << std::endl; testRealTime(); std::cout << "Settings" << std::endl; testSettings();
         std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures;
     }
-    if (args[0] == "--threads") { testThreads(); testRealTime(); testSamplerRealTime(); testSwaps(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
+    if (args[0] == "--threads") { testThreads(); testRealTime(); testSamplerRealTime(); testSwaps(); testEqThreads(); std::cout << passes << " passed, " << failures << " failed" << std::endl; return failures; }
     if (args[0] == "--core") { listenCore (juce::File::getCurrentWorkingDirectory().getChildFile (args[1])); return 0; }
     if (args[0] == "--v9")                                         // only what version 9 added
     {
@@ -1417,7 +1420,7 @@ int main (int argc, char** argv)
     std::cout << "LFO shapes" << std::endl;         testShapes();
     std::cout << "Sampler" << std::endl;            testSampler();
     std::cout << "Sample files" << std::endl;       testSampleFiles();
-    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({}); testVersion12 ({}); testVersion13 ({}); testVersion14 ({}); testVersion15 ({});
+    std::cout << "Sampler in real time" << std::endl; testSamplerRealTime(); std::cout << "New interface" << std::endl; testNewInterface(); testVersion10 ({}); testVersion11 ({}); testVersion12 ({}); testVersion13 ({}); testVersion14 ({}); testVersion15 ({}); testVersion16 ({});
     std::cout << passes << " passed, " << failures << " failed" << std::endl;
     return failures == 0 ? 0 : 1;
 }

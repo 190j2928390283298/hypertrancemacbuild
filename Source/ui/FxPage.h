@@ -2,6 +2,7 @@
 // envelopes lie below them (ModDeck), so every control here can be modulated without leaving the page.
 #pragma once
 #include "CurveEditor.h"
+#include "EqEditor.h"
 #include "../dsp/Reverbs.h"
 
 namespace ht
@@ -39,6 +40,7 @@ private:
     Action presets;
     juce::OwnedArray<juce::Component> controls;
     juce::OwnedArray<Knob> knobs;
+    std::unique_ptr<EqCanvas> eq; int band = -1, bandKind = -1; MenuBox* bandMenu = nullptr; void refreshBands();        // the graph of a parametric EQ, and what the knobs were made for
     MenuBox* distMenu = nullptr; std::array<MenuBox*, 4> stops {}; int dropping = 0;       // dropping: 1 + the slot a file would land in
     std::unique_ptr<ReverbFx> sketch; std::vector<float> tail, sketched;       // the reverb's own answer to a click, worked out for the display
     std::vector<float> curve;                             // the Shape type as it sounds

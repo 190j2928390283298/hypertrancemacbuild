@@ -2,8 +2,8 @@
 //
 // The rack has ten units, A to J. Each can hold any effect. A unit starts out with the effect it always held in
 // versions 1 to 7 (its "home" effect) and then uses that effect's own parameters (fx_dist_drive and so on), so older
-// projects, presets and automation keep working. With any other effect it uses its twenty general controls
-// (fx_a_c1 to fx_a_c20), which run 0..1 and take their meaning from this table.
+// projects, presets and automation keep working. With any other effect it uses its general controls (fx_a_c1 to
+// fx_a_c51), which run 0..1 and take their meaning from this table. The parametric EQ is at home nowhere.
 #pragma once
 #include <juce_core/juce_core.h>
 #include <array>
@@ -11,8 +11,9 @@
 
 namespace ht
 {
-constexpr int kNumFx = 10, kFxControls = 20, kFirstFxControls = 12;       // the first twelve general controls existed in version 8
-enum FxId { fxDist, fxEq, fxFilter, fxChorus, fxFlanger, fxPhaser, fxDelay, fxReverb, fxComp, fxWiden, fxEmpty };
+constexpr int kEqBands = 12;                             // of the parametric EQ
+constexpr int kNumFx = 10, kFxControls = 3 + 4 * kEqBands, kFirstFxControls = 12, kOldFxControls = 20;       // the first twelve general controls existed in version 8, twenty from version 12
+enum FxId { fxDist, fxEq, fxFilter, fxChorus, fxFlanger, fxPhaser, fxDelay, fxReverb, fxComp, fxWiden, fxParam, fxEmpty };        // the first ten are also the units they started in
 
 using FxOrder = std::array<int, kNumFx>;                 // which unit comes first, second and so on. A unit is named by its home effect
 constexpr FxOrder kDefaultFxOrder { fxDist, fxComp, fxEq, fxFilter, fxPhaser, fxFlanger, fxChorus, fxWiden, fxDelay, fxReverb };
@@ -29,12 +30,14 @@ struct FxControl
     int version;                                                   // the version that introduced it
     int before = 0;                                                // a list that has grown: how long it was at first
     bool steady = false;                                           // prepared off the audio thread, so nothing can modulate it
+    bool ratio = false;                                            // equal steps multiply: a frequency or a Q
 
     float skew() const { return centre > 0 ? std::log (0.5f) / std::log ((centre - min) / (max - min)) : 1.0f; }       // as juce::NormalisableRange
     float toReal (float v01) const
     {
         if (type != Float) { const int at = juce::roundToInt (juce::jlimit (0.0f, 1.0f, v01) * max); return (float) (before > 0 ? grown (before, items.size(), at, true) : at); }
         const float t = juce::jlimit (0.0f, 1.0f, v01);
+        if (ratio) return min * std::pow (max / min, t);
         return min + (max - min) * (centre > 0 && t > 0 ? std::exp (std::log (t) / skew()) : t);
     }
     // A general control keeps its place from 0 to 1, so when a list grows, the places of the first items must go on meaning those items:
@@ -52,6 +55,7 @@ struct FxControl
     }
     float to01 (float real) const
     {
+        if (ratio) return juce::jlimit (0.0f, 1.0f, std::log (juce::jmax (min, real) / min) / std::log (max / min));
         if (type != Float && before > 0) return (float) grown (before, items.size(), juce::roundToInt (real), false) / max;
         const float t = juce::jlimit (0.0f, 1.0f, (real - min) / (max - min));
         return centre > 0 && t > 0 ? std::pow (t, skew()) : t;
@@ -159,7 +163,21 @@ inline const FxType& fxType (int id)
     using C = FxControl; constexpr auto F = C::Float; constexpr auto M = C::Choice; constexpr auto B = C::Bool;
     static const auto mod = [] (float rate, float depth, float fb) -> std::vector<C>
     { return { { "rate", "Rate", "Rate", F, 0.02f, 8, rate, 1, {}, 1 }, { "depth", "Depth", "Depth", F, 0, 1, depth, 0, {}, 1 }, { "fb", "Feedback", "Feedback", F, 0, 0.95f, fb, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 0.5f, 0, {}, 1 } }; };
-    static const std::array<FxType, kNumFx + 1> types
+    // Of the parametric EQ: output, gain scale and mix, then frequency, gain, Q and dynamics of each band
+    static const auto bands = []
+    {
+        static const float start[kEqBands] = { 100, 250, 600, 1500, 3500, 8000, 60, 160, 400, 1000, 2400, 12000 };
+        static const std::array<std::array<juce::String, 8>, kEqBands> text = [] { std::array<std::array<juce::String, 8>, kEqBands> t; int n = 0; for (auto& b : t) { const juce::String k (++n); b = { "f" + k, "Band " + k + " frequency", "g" + k, "Band " + k + " gain", "q" + k, "Band " + k + " Q", "d" + k, "Band " + k + " dynamics" }; } return t; }();
+        std::vector<C> c { { "out", "Output", "Output", F, -24, 24, 0, 0, {}, 8 }, { "scale", "Gain scale", "Scale", F, 0, 2, 1, 0, {}, 8 }, { "mix", "Mix", "Mix", F, 0, 1, 1, 0, {}, 8 } };
+        for (int b = 0; b < kEqBands; ++b)
+        {
+            const auto& t = text[(size_t) b]; auto s = [&t] (int k) { return t[(size_t) k].toRawUTF8(); };
+            c.push_back ({ s (0), s (1), "Freq", F, 20, 20000, start[b], 0, {}, 8, 0, false, true }); c.push_back ({ s (2), s (3), "Gain", F, -30, 30, 0, 0, {}, 8 });
+            c.push_back ({ s (4), s (5), "Q", F, 0.1f, 40, 1, 0, {}, 8, 0, false, true });            c.push_back ({ s (6), s (7), "Dynamics", F, -24, 24, 0, 0, {}, 8 });
+        }
+        return c;
+    }();
+    static const std::array<FxType, fxEmpty + 1> types
     { {
         { "fx_dist_", "Distortion", "Distortion", 1, 3, {
             { "type", "Type", "", M, 0, kNumDist - 1, 0, 0, distNames(), 1 }, { "drive", "Drive", "Drive", F, 0, 1, 0.3f, 0, {}, 1 }, { "tone", "Tone", "Tone", F, 0, 1, 0.8f, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 1, 0, {}, 1 },
@@ -195,6 +213,7 @@ inline const FxType& fxType (int id)
             { "lg", "Low gain", "Low", F, -18, 18, 0, 0, {}, 6 }, { "mg", "Mid gain", "Mid", F, -18, 18, 0, 0, {}, 6 }, { "hg", "High gain", "High", F, -18, 18, 0, 0, {}, 6 }, { "out", "Output", "Output", F, -24, 24, 0, 0, {}, 6 } } },
         { "fx_wid_", "Widener", "Widener", 0, 2, {
             { "width", "Width", "Width", F, 0, 2, 1.4f, 0, {}, 1 }, { "haas", "Haas ms", "Haas", F, 0, 20, 0, 0, {}, 1 }, { "mix", "Mix", "Mix", F, 0, 1, 1, 0, {}, 1 } } },
+        { "fx_peq_", "Parametric EQ", "Parametric EQ", 1, 2, bands },
         { "fx_none_", "Empty", "Empty", -1, -1, {} },
     } };
     return types[(size_t) juce::jlimit (0, (int) fxEmpty, id)];
@@ -206,6 +225,7 @@ enum CompMode { cmClassic, cmMultiband, cmOtt };
 
 // The controls of the filter and the reverb, by number
 namespace flt { enum { type, freq, res, mix, morph, stop1, stop2, stop3, stop4, slope, depth, smooth, band1 }; }
+namespace peq { enum { out, scale, mix, first, freq = 0, gain, q, dyn }; inline int control (int band, int what) { return first + 4 * band + what; } }
 namespace rev { enum { size, decay, damp, mix, low, mid, high, type, pre, width, out, balance, character, pitch, start, end, normalize, reverse }; }
 
 // What a control is called while the effect is set to this type; null when it does nothing there

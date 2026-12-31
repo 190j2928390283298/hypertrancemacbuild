@@ -452,9 +452,9 @@ LfoEditor::LfoEditor (Ui& u, int first, std::function<void()> fn)
     });
     add ("Start over", "One line up and one down.", [] (LfoShape) { return LfoShape(); });
 
-    auto grid = [this] (MenuBox& b, std::initializer_list<int> values, int start, int& target, const char* tip) { for (int v : values) b.addItem (v == 0 ? juce::String ("Off") : juce::String (v), v + 1); b.setSelectedId (start + 1, juce::dontSendNotification); target = start; b.setTooltip (tip); b.onChange = [this, &b, &target] { target = b.getSelectedId() - 1; canvas.resized(); canvas.repaint(); }; };
-    grid (across, { 0, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64 }, 8, canvas.gridX, "Columns that points snap to.");
-    grid (up, { 0, 1, 2, 4, 6, 8, 12, 24 }, 8, canvas.gridY, "Levels that points snap to, above and below the middle.");
+    auto grid = [this] (MenuBox& b, std::initializer_list<int> values, bool levels, const char* tip) { for (int v : values) b.addItem (v == 0 ? juce::String ("Off") : juce::String (v), v + 1); b.setTooltip (tip); b.onChange = [this, &b, levels] { if (const int id = b.getSelectedId(); id > 0) ui.proc.keepLfoGrid (lfo, levels, id - 1); showGrid(); }; };
+    grid (across, { 0, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64 }, false, "Columns that points snap to. Each LFO remembers its own.");
+    grid (up, { 0, 1, 2, 4, 6, 8, 12, 24 }, true, "Levels that points snap to, above and below the middle. Each LFO remembers its own.");
     canvas.changed = [this]
     {
         const auto& s = canvas.shape(); const int i = canvas.selected(); if (i >= 0 && i + 1 < (int) s.points.size()) join.set (s.points[(size_t) i].join); else join.set (canvas.join);
@@ -469,12 +469,21 @@ LfoEditor::LfoEditor (Ui& u, int first, std::function<void()> fn)
     }
     name.setFont (text (10, true)); name.setIndents (7, juce::roundToInt ((22 - text (10, true).getHeight()) * 0.5f)); name.setTextToShowWhenEmpty ("Name", theme::faint); name.onEscapeKey = [this] { close(); }; name.onReturnKey = [this] { save.onClick(); };
     list.setRowHeight (24); list.getViewport()->setScrollBarThickness (12);
+    across.setTitle ("Grid across"); up.setTitle ("Grid up");
     for (juce::Component* c : std::initializer_list<juce::Component*> { &canvas, &tabs, &tool, &join, &across, &up, &done, &assign, &save, &manage, &name, &list }) addAndMakeVisible (c);
     setWantsKeyboardFocus (true); refresh(); show (first);
 }
+// The grid is the LFO's own. The editor only shows it, so it is the same whenever and wherever it is opened again
+void LfoEditor::showGrid()
+{
+    const int x = ui.proc.lfoGrid (lfo, false), y = ui.proc.lfoGrid (lfo, true);
+    if (across.getSelectedId() != x + 1) across.setSelectedId (x + 1, juce::dontSendNotification);
+    if (up.getSelectedId() != y + 1) up.setSelectedId (y + 1, juce::dontSendNotification);
+    if (canvas.gridX != x || canvas.gridY != y) { canvas.gridX = x; canvas.gridY = y; canvas.resized(); canvas.repaint(); }
+}
 void LfoEditor::show (int i)
 {
-    lfo = i; tabs.set (i); canvas.show (i); targets = "?"; status = {}; list.deselectAllRows(); list.repaint();
+    lfo = i; showGrid(); tabs.set (i); canvas.show (i); targets = "?"; status = {}; list.deselectAllRows(); list.repaint();
     for (int k = 0; k < 3; ++k) { auto& c = controls[k]; const bool on = k == i; c.mode->setVisible (on); c.fade->setVisible (on); c.phase->setVisible (on); c.sync->setVisible (on); c.retrig->setVisible (on); c.rate->setVisible (false); c.div->setVisible (false); }
     tick(); repaint();
 }
@@ -505,9 +514,10 @@ void LfoEditor::listBoxItemClicked (int row, const juce::MouseEvent&)
     else setChoice (ui, key (lfo, "shape"), (float) (row - (int) saved.size()));
     canvas.show (lfo); status = {}; repaint();
 }
-bool LfoEditor::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::escapeKey) { close(); return true; } return false; }
+bool LfoEditor::keyPressed (const juce::KeyPress& k) { if (k == juce::KeyPress::escapeKey && ! ContextMenu::isOpen()) { close(); return true; } return false; }
 void LfoEditor::tick()
 {
+    if (! across.isPopupActive() && ! up.isPopupActive()) showGrid();                 // a sound may have been loaded, or a step undone
     auto& c = controls[lfo]; const bool sync = ui.proc.value (key (lfo, "sync")) > 0.5f; if (c.rate->isVisible() == sync) c.rate->setVisible (! sync); if (c.div->isVisible() != sync) c.div->setVisible (sync);
     if (const auto t = describeModulation (ui.proc, lfo + 1); t != targets) { targets = t; repaint(); }
 }

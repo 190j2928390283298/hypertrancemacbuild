@@ -168,6 +168,7 @@ public:
     void openLfoEditor (int lfo);
     void openSampleEditor();
     void openCurveEditor (int unit, int slot);
+    void openEqEditor (int unit, int band);
     juce::Component* panel() { return overlay.get(); }    // the one that is open, or null
     void closeOverlay();
     void setTyping (bool);                                // play notes from the computer keyboard? Off in a host until it is asked for
@@ -204,7 +205,7 @@ private:
     std::unique_ptr<juce::Component> overlay;
     std::unique_ptr<motion::Curtain> curtain;            // an overlay being unrolled
     std::unique_ptr<motion::Collapse> collapse;          // and one that has just closed
-    void present (std::unique_ptr<juce::Component>);
+    void present (std::unique_ptr<juce::Component>, int tall = kPage);
     std::unique_ptr<Intro> intro;
     struct Tips : juce::TooltipWindow { using TooltipWindow::TooltipWindow; bool wanted = true; juce::String getTipFor (juce::Component& c) override { return wanted ? TooltipWindow::getTipFor (c) : juce::String(); } };
     Tips tooltips { this, 600 };

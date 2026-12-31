@@ -29,6 +29,15 @@ public:
     void focusDestination (int dest);
     void settle();                                        // skip straight to rest, for page changes and screenshots
 
+    // The cables lie on a sheet of their own, in front of every control of the page. It has the same corner as the patch bay, is as
+    // large as the page, and lets every click through to what is behind it.
+    struct Front : juce::Component
+    {
+        explicit Front (PatchBay& b) : bay (b) { setInterceptsMouseClicks (false, false); setAccessible (false); }
+        void paint (juce::Graphics& g) override { bay.paintFront (g); }
+        PatchBay& bay;
+    } front { *this };
+
     using Point = juce::Point<float>;
     bool drawAlways = false;                              // for tests: no pictures
     int stillCables() const { int n = 0; for (int i = 0; i < kNumMatrix; ++i) n += cables[(size_t) i].on && ! stills[(size_t) i].body.empty(); return n; }
@@ -127,6 +136,9 @@ private:
     void makeStill (int slot, juce::Colour, float strength, bool lit, float scale, Point phase);
     static void paintPieces (juce::Graphics&, const std::vector<Still::Piece>&, float scale, juce::Rectangle<int> clip);
     void paintNames (juce::Graphics&, float scale, Point phase);
+    void paintFront (juce::Graphics&);
+    bool nothingPatched() const;
+    juce::Rectangle<float> stripArea() const;
     juce::Rectangle<float> tagArea (int slot) const;
     void amountMoved (int slot);                          // repaints what shows it, and nothing else
     void paintBackground (juce::Graphics&);

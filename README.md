@@ -84,7 +84,7 @@ Points, lines and curve handles can be dragged on the main page, right on the pi
 | Run once per note, like an envelope | **Once** |
 | Keep a shape for other sounds | Type a name and press **Save shape**. It then appears in the shape menu of every LFO |
 
-The shape is stored with the sound and the project.
+The shape is stored with the sound and the project. So are the two **Grid** menus, across and up, which every LFO has for itself. In sounds from before version 16 they start at 8.
 
 ### Sampler
 
@@ -153,6 +153,29 @@ The menu in the card has eighteen types: low-pass and high-pass at 12, 24 and 48
 
 Press **Edit** on a Shape filter to draw a curve, lift or lower a region, smooth it, or import one from a recording. An import measures the average spectrum of the file, compares it with pink noise, and keeps the result as a curve: the audio itself is not stored. Your curves can be saved under a name and used in any project.
 
+### The Parametric EQ
+
+It is in the effect menu of every unit, below the simple three-band **EQ**, which is unchanged. It has up to twelve bands. The card shows the curve and the knobs of one band. **Edit** opens the large graph over the cards; the LFOs and envelopes stay in reach below it, so their labels can be dragged onto the knobs of a band.
+
+| To do this | Do this |
+| --- | --- |
+| Add a band | Double-click the graph. Near the left edge it becomes a high pass, near the right edge a low pass |
+| Set frequency and gain | Drag the point. Hold Shift to move slowly, Alt to keep to one direction |
+| Set the width (Q) | Turn the mouse wheel over the point, or drag the brackets on either side of it |
+| Remove a band | Double-click its point, or press Delete |
+| Everything else | Right-click a point |
+
+- **Type** is bell, low shelf, high shelf, high pass, low pass, notch, band pass or tilt. **Slope** goes from 6 to 96 dB per octave, depending on the type.
+- **Works on** limits a band to the left, right, middle or side part of the sound.
+- **Bypass** takes one band out. **Solo** plays only what it works on, until you close the editor.
+- **Dynamic** lets the loudness of a band move its gain. **Dynamics** below 0 dB tames what is loud, above 0 dB it brings it out. With **Auto** the threshold follows the usual level, so only what stands out is moved.
+- **Spectrum** shows the sound behind the curve: before the EQ, after it, or both. It is only worked out while the editor is open.
+- **Scale** turns all gains up or down together, **Output** is the level after the EQ, and **Mix** blends it with the dry sound.
+
+Frequency, gain, Q and dynamics of every band are modulation targets, and so are Scale, Output and Mix. While something moves them, the thin line is the curve as you set it and the bright one the curve at this moment.
+
+The filters have no delay. With a very high Q and a lot of gain near the top of the hearing range, their shape differs from that of an analog filter. The graph always shows the real one.
+
 ### The Reverb effect
 
 **Classic** is the reverb of the earlier versions, unchanged. **Room**, **Hall**, **Plate**, **Chamber** and **Spring** each work in their own way, and so do **Shimmer**, **Gated**, **Bloom** and **Cloud**. One knob changes its name and its job with the type: Distance in a room, Tension in a spring, Scatter in a cloud.
@@ -204,6 +227,8 @@ The same sixteen routes are on the **Oscillators** tab, as the router. **Cables*
 | Pick between overlapping cables | Click the same spot again |
 
 The router also sits on the **Oscillators** tab. It shows routes 1 to 10, and a small **11-16** switch appears in its title bar when any later route is in use.
+
+The cables lie in front of everything else on the page. Clicks go through them to the buttons and sockets below.
 
 Cables and router columns are two views of the same 16 routes, so a change in one shows in the other. The light moving along a cable is the real output of its source.
 
@@ -273,7 +298,7 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/Params.h` | Every parameter: ID, name, range, default |
 | `Source/FxSpec.h` | Every effect and its controls, and the kinds of distortion |
 | `Source/Prefs.*` | Settings of this computer, shared by all instances |
-| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `FilterFx.*` the Filter effect, `FilterShape.*` its curves, `Reverbs.*` the reverbs, `Convolver.*` the convolution, `Effects.*` the rack, `Sampler.*` the sampler, `LfoShape.h` the drawn shapes |
+| `Source/dsp/` | Audio engine. No interface code. `Core.*` is Engine Core, `Distortion.cpp` the distortions, `FilterFx.*` the Filter effect, `ParamEq.*` the Parametric EQ, `FilterShape.*` its curves, `Reverbs.*` the reverbs, `Convolver.*` the convolution, `Effects.*` the rack, `Sampler.*` the sampler, `LfoShape.h` the drawn shapes |
 | `Source/Samples.*` | Reading sample files, spreading them over the keys, storing them, and the instruments made by the synth |
 | `Source/PluginProcessor.*` | Host connection, saved state, undo, MIDI learn |
 | `Source/ui/HostKeys.*` | Gives the computer keyboard back to the DAW, all but the Undo keys (`KeyHook.h` on Windows) |
@@ -281,10 +306,10 @@ Timings are at the top of `Source/ui/Motion.h`. The light itself is drawn by `kn
 | `Source/Presets.*`, `FactoryPresets.h` | Preset files, the built-in sounds and the built-in patterns |
 | `Source/Organiser.*` | Your categories and the order of presets |
 | `Source/IntroSound.*` | Intro sound effects, generated in code |
-| `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*`, `CurveEditor.*` (filter curves and impulse responses), `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
+| `Source/ui/` | Interface, one file per tab, plus `SamplerPanel.*`, `SampleEditor.*`, `LfoEditor.*`, `CurveEditor.*` (filter curves and impulse responses), `EqEditor.*` (the Parametric EQ), `Menu.*` (the right-click menus), `Patcher.*` (dragging a source onto a knob) and `Halo.*` (light that reaches past its control). `Rope.*` is the cable physics. `Theme.h` documents the design system. `Skin.*` draws everything. `Motion.*` is the animation, `Light.h` the reflections and glows |
 | `Assets/` | Fonts and rendered artwork embedded in the plugin |
 | `Artwork/` | Scripts that made them: `make_font.py` (bitmap font), `render.py` and `finish.py` (chrome artwork, needs Blender's `bpy` module). Not needed to build |
-| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` to `Version15.h` what those versions changed |
+| `Tests/` | Test runner, built by CMake. `Version8.h` checks Engine Core, the rack, the distortions and the settings, `Version9.h` the sampler, the drawn LFOs and the displays, `Version10.h` the sequencer, the handles, the menus, the arrangement of presets and the kicks, `Version11.h` to `Version16.h` what those versions changed |
 
 To add a parameter, add a field and one line in `Params.h`. It then appears in the host, presets and undo automatically.
 
